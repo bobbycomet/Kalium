@@ -17,6 +17,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${1:-$SCRIPT_DIR/dist}"
+if [[ "$OUT_DIR" != /* ]]; then
+  OUT_DIR="$PWD/$OUT_DIR"
+fi
 APP_NAME="Kalium"
 APP_ID="com.bobbycomet.kalium"
 VERSION="${KALIUM_VERSION:-1.3.1}"
@@ -265,6 +268,11 @@ run_appimagetool() {
 
 OUT_NAME="${APP_NAME}-${VERSION}-${ARCH}.AppImage"
 OUT_PATH="$OUT_DIR/$OUT_NAME"
+mkdir -p "$OUT_DIR"
+if [ ! -w "$OUT_DIR" ]; then
+  echo "ERROR: output directory is not writable: $OUT_DIR" >&2
+  exit 1
+fi
 
 (
   cd "$BUILD"

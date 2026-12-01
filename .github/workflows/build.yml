@@ -33,6 +33,8 @@ jobs:
         env:
           KALIUM_VERSION: 1.3.1
         run: |
+          mkdir -p dist
+          test -w dist
           chmod +x build-appimage.sh
           ./build-appimage.sh dist
 
