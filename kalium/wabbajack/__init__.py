@@ -349,6 +349,34 @@ GAME_TYPE_NAMES = {
     "Witcher3": "The Witcher 3",
 }
 
+# Some modlists serialize enum names differently or include a namespace/type
+# suffix. Keep the mapping authoritative, but normalize common variants before
+# giving up on a modlist's base game.
+GAME_TYPE_ALIASES = {
+    "elderscrollsvskyrim": "Skyrim",
+    "elderscrollsvskyrimspecialedition": "Skyrim Special Edition",
+    "elderscrollsvskyrimvr": "Skyrim VR",
+    "fallout4vr": "Fallout 4 VR",
+    "falloutnewvegas": "Fallout New Vegas",
+    "thewitcher3wildhunt": "The Witcher 3",
+    "baldursgate3": "Baldur's Gate 3",
+}
+
+
+def normalize_game_type(game_type: str) -> Optional[str]:
+    raw = str(game_type or "").strip()
+    if not raw:
+        return None
+    if raw in GAME_TYPE_NAMES:
+        return GAME_TYPE_NAMES[raw]
+    key = re.sub(r"[^a-z0-9]", "", raw.lower())
+    if key in GAME_TYPE_ALIASES:
+        return GAME_TYPE_ALIASES[key]
+    suffix = raw.split(".")[-1].split("+")[-1].strip()
+    if suffix in GAME_TYPE_NAMES:
+        return GAME_TYPE_NAMES[suffix]
+    return None
+
 
 @dataclass
 class ModlistInfo:
@@ -396,21 +424,31 @@ def read_modlist_info(path: Path | str) -> ModlistInfo:
     archives = data.get("Archives") or []
     sources: dict[str, int] = {}
     for a in archives:
-        label = _source_label((a.get("State") or {}).get("$type", ""))
+        if not isinstance(a, dict):
+            continue
+        state = a.get("State")
+        state_type = state.get("$type", "") if isinstance(state, dict) else ""
+        label = _source_label(state_type)
         sources[label] = sources.get(label, 0) + 1
     game_type = str(data.get("GameType") or "")
+    game_name = normalize_game_type(game_type)
     return ModlistInfo(
         path=p,
         name=str(data.get("Name") or p.stem),
         author=str(data.get("Author") or ""),
         version=str(data.get("Version") or ""),
         game_type=game_type,
-        game_name=GAME_TYPE_NAMES.get(game_type),
+        game_name=game_name,
         description=str(data.get("Description") or ""),
         website=str(data.get("Website") or ""),
         nsfw=bool(data.get("IsNSFW")),
         archive_count=len(archives),
-        download_size=sum(int(a.get("Size") or 0) for a in archives),
+        download_size=sum(
+            int(a.get("Size") or 0)
+            if isinstance(a, dict) and str(a.get("Size") or "").strip().isdigit()
+            else 0
+            for a in archives
+        ),
         sources=sources,
     )
 
@@ -430,9 +468,15 @@ def find_game_dir(info: ModlistInfo) -> Optional[tuple[str, Path]]:
         return None
     try:
         from kalium.game_finder import detect_all_games
+        from kalium.game_finder.known_games import find_by_name, find_by_title
 
         for g in detect_all_games().games:
-            if g.name.lower() == info.game_name.lower() and Path(g.install_path).is_dir():
+            if not Path(g.install_path).is_dir():
+                continue
+            known = find_by_name(g.name) or find_by_title(g.name)
+            if known and known.name.lower() == info.game_name.lower():
+                return known.name, Path(g.install_path)
+            if g.name.lower() == info.game_name.lower():
                 return g.name, Path(g.install_path)
     except Exception as e:
         log_warning(f"Game detection failed: {e}")

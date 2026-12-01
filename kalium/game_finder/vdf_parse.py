@@ -202,4 +202,4 @@ class AppManifest:
             return None
 
     def is_installed(self) -> bool:
-        return self.state_flags == 4
+        return bool(self.state_flags & 4)

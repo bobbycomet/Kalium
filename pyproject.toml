@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kalium"
-version = "1.3.0"
+version = "1.3.1"
 description = "Kalium: Linux Modding Helper (MO2 via Steam/Proton). Author: Bobby Comet. Inspired by archived NaK."
 readme = "README.md"
 license = { text = "MIT" }

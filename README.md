@@ -1,4 +1,4 @@
-# Kalium 1.3.0
+# Kalium 1.3.1
 
 **Linux modding environment manager for Steam, Proton, and Mod Organizer 2. Tested with 500 mods in one save.**
 
@@ -24,7 +24,7 @@ The tool Nexus tool VRAMr is currently not working with this.
 
 ---
 
-V1.3.0 introduces Wabbajack support, still in beta.
+V1.3.0 introduced Wabbajack support, still in beta.
 
 > Older USVFS 0.5.7.2 tests were done on a drive that was failing, new tests show it is running faster.
 

@@ -56,7 +56,7 @@ API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 APPIMAGE_NAME = "Jackify.AppImage"
 
 # Known-good release used if the GitHub API is unreachable / rate limited.
-PINNED_VERSION = "0.8.1.3"
+PINNED_VERSION = "0.8.2"
 PINNED_BASE = f"https://github.com/{GITHUB_REPO}/releases/download/v{PINNED_VERSION}"
 PINNED_URL = f"{PINNED_BASE}/{APPIMAGE_NAME}"
 PINNED_SUMS_URL = f"{PINNED_BASE}/SHA256SUMS"
@@ -530,8 +530,11 @@ def install_or_update_jackify(
             archive = part.with_name(part.name + ".7z")
             part.replace(archive)
             _extract_appimage_from_7z(archive, part)
+            checksum_asset_name = APPIMAGE_NAME
+        else:
+            checksum_asset_name = release.asset_name
 
-        expected = _expected_sha256(release.sha256sums_url, release.asset_name)
+        expected = _expected_sha256(release.sha256sums_url, checksum_asset_name)
         if expected:
             status("Verifying checksum…")
             if _sha256(part) != expected:
