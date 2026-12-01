@@ -67,7 +67,7 @@ set -e -o pipefail
 GAME_ID={{GAME_ID}}
 MO2_PATH="{{MO2_PATH}}"
 # Normalize any backslash paths added by hand in MO2's Add Executable
-# dialog (SKSE, xEdit, LOOT, etc.) since the last launch — see
+# dialog (SKSE, xEdit, LOOT, etc.) since the last launch; see
 # kalium/installers/ini_paths.py for why this is needed.
 if command -v kalium >/dev/null 2>&1; then
     kalium fix-paths -p "$MO2_PATH" || true

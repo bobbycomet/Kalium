@@ -117,7 +117,7 @@ def find_steam_protons() -> list[SteamProton]:
     if not is_flatpak:
         protons.extend(_scan_dir(Path("/usr/share/steam/compatibilitytools.d"), is_steam=False))
     else:
-        log_info("Flatpak Steam detected — skipping system protons")
+        log_info("Flatpak Steam detected: skipping system protons")
 
     protons = [p for p in protons if _is_proton_10_or_newer(p)]
     filtered = []

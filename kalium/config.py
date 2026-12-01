@@ -42,6 +42,22 @@ class AppConfig:
     custom_steam_path: str = ""
     # Nexus API key for collections / authenticated downloads (optional)
     nexus_api_key: str = ""
+    # --- Jackify (Wabbajack for Linux) integration ---
+    # Empty = default location: <data_path>/Tools/Jackify/Jackify.AppImage
+    jackify_appimage_path: str = ""
+    jackify_install_dir: str = ""
+    # Installed version cache; only trusted while the file stamp (size:mtime) still matches
+    jackify_version: str = ""
+    jackify_version_stamp: str = ""
+    # Update-check state (throttled; never hits the network on every launch)
+    jackify_latest_version: str = ""
+    jackify_last_check: float = 0.0
+    jackify_skipped_version: str = ""
+    jackify_update_check: bool = True
+    # --- Native Wabbajack installs (engine managed by kalium.wabbajack) ---
+    wabbajack_engine: str = "kalijack"
+    wabbajack_downloads_dir: str = ""
+    wabbajack_install_root: str = ""
 
     @staticmethod
     def config_dir() -> Path:

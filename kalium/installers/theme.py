@@ -1,7 +1,7 @@
 """Set the MO2 UI stylesheet for Kalium-created instances.
 
 Dracula ships bundled with MO2 2.x itself, in <mo2 install>/stylesheets/
-dracula.qss — there's nothing to download. This writes [Settings] style=
+dracula.qss: there's nothing to download. This writes [Settings] style=
 into ModOrganizer.ini. If the ini does not exist yet (MO2 never launched),
 a minimal ini is created so the theme is applied on first launch.
 """
@@ -41,7 +41,7 @@ def set_mo2_style(
 
     if not _style_available(mo2_install_path, style):
         log_warning(
-            f"{style} not found in {mo2_install_path / 'stylesheets'} — "
+            f"{style} not found in {mo2_install_path / 'stylesheets'}: "
             "skipping theme set. This ships with stock MO2 2.x; a heavily "
             "customized install may not have it."
         )

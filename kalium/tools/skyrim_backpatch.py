@@ -174,7 +174,7 @@ def find_skyrim_exe(game_dir: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# ContentCatalog.txt — required for Skyrim SE/AE downpatches after 1.7.x
+# ContentCatalog.txt: required for Skyrim SE/AE downpatches after 1.7.x
 #
 # After Bethesda's 1.7.99+ update the format of ContentCatalog.txt changed.
 # Launching a downpatched 1.6.x binary with the new catalog crashes on load
@@ -308,7 +308,7 @@ def find_content_catalog(
             cand = p / CONTENT_CATALOG_NAME
             if cand.is_file():
                 return cand
-        # User may have pointed at the .bak already — treat as "already handled"
+        # User may have pointed at the .bak already; treat as "already handled"
         if p.is_file() and p.name.lower() == CONTENT_CATALOG_BAK.lower():
             return None
 
@@ -375,7 +375,7 @@ def disable_content_catalog(
                 path.unlink()
                 _status(
                     status,
-                    f"ContentCatalog.txt already had a newer .bak — removed live file:\n  {path}",
+                    f"ContentCatalog.txt already had a newer .bak; removed live file:\n  {path}",
                 )
                 return bak
         except OSError as e:
@@ -709,7 +709,7 @@ def apply_depots_to_game(
             _status(status, f"SOURCE SkyrimSE.exe from depot_{did}:\n  {hit}")
             break
     if exe_src is None:
-        raise RuntimeError("No SkyrimSE.exe in depots — aborting before backup.")
+        raise RuntimeError("No SkyrimSE.exe in depots; aborting before backup.")
 
     # Refuse to use source that is clearly the same file as destination (same inode/path)
     try:
@@ -741,7 +741,7 @@ def apply_depots_to_game(
             "SOURCE SkyrimSE.exe is byte-identical to the one already in the game folder.\n"
             "The depot you downloaded is the same build you already have (or the wrong folder).\n"
             "Re-run download_depot with the correct manifests, wait for completion, and\n"
-            "point Content at …/steamapps/content/app_489830 — then check:\n"
+            "point Content at …/steamapps/content/app_489830; then check:\n"
             f"  strings \"{exe_src}\" | grep -E '^1\\.[67]\\.'\n"
             "If that still shows 1.7.99.0, Steam did not give you the historical depot."
         )
@@ -798,7 +798,7 @@ def apply_depots_to_game(
 
     _status(
         status,
-        f"SUCCESS — SkyrimSE.exe replaced.\n"
+        f"SUCCESS: SkyrimSE.exe replaced.\n"
         f"size {before_size} → {after_size}\n"
         f"versions now: {after_vers[:8]}\n"
         f"marker: {marker}",
@@ -843,7 +843,7 @@ def diagnose(
         if not found_bak:
             lines.append(
                 "ContentCatalog.txt: not found (browse to it if the game still "
-                "crashes after downpatch — typically under compatdata/.../AppData/Local/"
+                "crashes after downpatch: typically under compatdata/.../AppData/Local/"
                 "Skyrim Special Edition/)"
             )
 
@@ -861,7 +861,7 @@ def diagnose(
                         f"hash={sha256_file(hit)[:16]}… vers={sniff_runtime_versions(hit)}"
                     )
                     if sha256_file(hit) == sha256_file(exe):
-                        lines.append("    *** IDENTICAL to game exe — cannot change version ***")
+                        lines.append("    *** IDENTICAL to game exe; cannot change version ***")
         except Exception as e:
             lines.append(f"  error: {e}")
     return "\n".join(lines)

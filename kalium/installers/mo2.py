@@ -69,7 +69,7 @@ def install_mo2(
         raise RuntimeError("Steam not found")
     if is_steam_running():
         log_warning(
-            "Steam is running — shortcut may be overwritten when Steam exits. "
+            "Steam is running: shortcut may be overwritten when Steam exits. "
             "Prefer fully exiting Steam before install."
         )
         ctx.log(
@@ -158,7 +158,7 @@ def _do_install(
             ctx.log(f"Managed game: {game_name} @ {game_path} (Z: path registered inside prefix)")
         except Exception as e:
             log_warning(f"Could not bind managed game to MO2 ini: {e}")
-            ctx.log(f"Warning: managed game not set — {e}")
+            ctx.log(f"Warning: managed game not set; {e}")
 
     set_vfs_max_memory(install_path)
     (install_path / ".kalium_steam.json").write_text(
@@ -207,7 +207,7 @@ def setup_existing_mo2(
         raise RuntimeError("Steam not found")
     if is_steam_running():
         log_warning(
-            "Steam is running — shortcut may be overwritten when Steam exits. "
+            "Steam is running: shortcut may be overwritten when Steam exits. "
             "Prefer fully exiting Steam before install."
         )
         ctx.log(
@@ -238,7 +238,7 @@ def setup_existing_mo2(
                 ctx.log(f"Managed game: {game_name} @ {game_path} (Z: path registered inside prefix)")
             except Exception as e:
                 log_warning(f"Could not bind managed game to MO2 ini: {e}")
-                ctx.log(f"Warning: managed game not set — {e}")
+                ctx.log(f"Warning: managed game not set; {e}")
         set_vfs_max_memory(existing_path)
         ManagedPrefixes.register(
             steam_result.app_id,
@@ -279,7 +279,7 @@ def _register_wine_game_path(
     """
     wine = proton.wine_binary()
     if not wine:
-        log_warning("No Proton wine binary — skipping game path registry write")
+        log_warning("No Proton wine binary; skipping game path registry write")
         return
 
     linux_game_path = Path(linux_game_path).expanduser().resolve()

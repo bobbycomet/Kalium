@@ -17,7 +17,7 @@ Instance / user state (optional Backup / Restore)
   mods/, downloads/, profiles/, stylesheets/, overwrite/, ModOrganizer.ini
 
 The Steam non-Steam shortcut, AppID, and Wine/Proton prefix under
-compatdata/<id>/pfx are never modified — repair always targets the same path.
+compatdata/<id>/pfx are never modified; repair always targets the same path.
 
 Backup location
 ---------------
@@ -48,11 +48,11 @@ from kalium.logging_utils import log_install, log_warning
 from kalium.utils import download_file
 
 INSTANCE_DIR_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("mods", "mods/ — installed mods (large; some mods may not copy cleanly)"),
-    ("downloads", "downloads/ — Nexus / manual archives (large; optional)"),
-    ("profiles", "profiles/ — load orders, ini tweaks, separator layout"),
-    ("stylesheets", "stylesheets/ — custom / bundled UI themes"),
-    ("overwrite", "overwrite/ — VFS writes (SKSE, shaders, generated files)"),
+    ("mods", "mods/: installed mods (large; some mods may not copy cleanly)"),
+    ("downloads", "downloads/: Nexus / manual archives (large; optional)"),
+    ("profiles", "profiles/: load orders, ini tweaks, separator layout"),
+    ("stylesheets", "stylesheets/: custom / bundled UI themes"),
+    ("overwrite", "overwrite/: VFS writes (SKSE, shaders, generated files)"),
 )
 INSTANCE_INI = "ModOrganizer.ini"
 ALL_INSTANCE_DIR_NAMES = frozenset(name for name, _ in INSTANCE_DIR_OPTIONS)
@@ -218,7 +218,7 @@ def manual_backup_checklist() -> str:
         "Staged recovery workflow:",
         "  1. Backup (Kalium or manual) and confirm it looks complete.",
         "  2. Repair application files (same path / same Proton prefix).",
-        "  3. Launch MO2 from Steam once — verify the original problem is gone.",
+        "  3. Launch MO2 from Steam once; verify the original problem is gone.",
         "  4. Fully exit Steam + MO2.",
         "  5. Restore from backup (Kalium button or manual copy).",
         "",
@@ -235,12 +235,12 @@ def _validate_mo2(mo2: Path) -> None:
         raise RuntimeError(f"MO2 path is not a directory: {mo2}")
     if not (mo2 / "ModOrganizer.exe").is_file():
         log_warning(
-            f"ModOrganizer.exe not found in {mo2} — treating as install root."
+            f"ModOrganizer.exe not found in {mo2}; treating as install root."
         )
 
 
 # ---------------------------------------------------------------------------
-# Stage 1: Backup (explicit, verified — does not touch application files)
+# Stage 1: Backup (explicit, verified: does not touch application files)
 # ---------------------------------------------------------------------------
 
 def backup_instance_data(
@@ -328,7 +328,7 @@ def backup_instance_data(
             failures.append(f"{r.relative}: size mismatch")
     if failures:
         raise RuntimeError(
-            "Backup verification failed — live MO2 was not modified:\n  "
+            "Backup verification failed: live MO2 was not modified:\n  "
             + "\n  ".join(failures)
         )
 
@@ -367,7 +367,7 @@ def _clear_application_files(
 ) -> None:
     """
     Remove application files. Optionally also remove selected instance folders
-    (only after a confirmed backup — so the user can test a clean MO2).
+    (only after a confirmed backup; so the user can test a clean MO2).
     """
     remove_instance = set()
     if also_remove_instance and selection:
@@ -616,7 +616,7 @@ def restore_instance_data(
     """
     Copy instance data from a backup folder into the MO2 install.
 
-    Independent of repair — user should test the repaired app first.
+    Independent of repair: user should test the repaired app first.
     """
     mo2 = Path(mo2_install_path).expanduser().resolve()
     backup_root = Path(backup_root).expanduser().resolve()
@@ -637,7 +637,7 @@ def restore_instance_data(
     for name in selection.selected_dirs():
         src = backup_root / name
         if not src.is_dir():
-            warnings.append(f"{name}/ not in backup — skip")
+            warnings.append(f"{name}/ not in backup; skip")
             continue
         dest = mo2 / name
         _status(ctx, f"Restoring {name}/ from backup…")
@@ -657,7 +657,7 @@ def restore_instance_data(
             except OSError as e:
                 warnings.append(f"{INSTANCE_INI}: {e}")
         else:
-            warnings.append(f"{INSTANCE_INI} not in backup — skip")
+            warnings.append(f"{INSTANCE_INI} not in backup; skip")
 
     for w in warnings:
         log_warning(w)

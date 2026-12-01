@@ -77,7 +77,7 @@ def _normalize_pfx(prefix_path: Path) -> Path:
     # Sanity: drive_c is a real prefix
     if not (p / "drive_c").is_dir() and not (p / "system.reg").is_file():
         log_warning(
-            f"Prefix looks incomplete (no drive_c/system.reg yet): {p} — "
+            f"Prefix looks incomplete (no drive_c/system.reg yet): {p}: "
             "launch MO2 once via Steam if winetricks fails."
         )
     return p
@@ -109,7 +109,7 @@ def _run_winetricks(
     shown = f'WINEPREFIX="{prefix}" {" ".join(cmd)}'
     _status(status, f"Running:\n{shown}")
     log_install(f"exec: {shown}")
-    # Do NOT capture in a way that blocks GUI wine dialogs forever — still
+    # Do NOT capture in a way that blocks GUI wine dialogs forever; still
     # capture so we can show errors, but inherit stdin and leave a long timeout.
     return subprocess.run(
         cmd,
@@ -155,7 +155,7 @@ def run_vcrun2022_for_prefix(
     env1 = os.environ.copy()
     env1["WINEPREFIX"] = str(prefix)
     # Keep user's DISPLAY / WAYLAND so any silent UI bits can run
-    # Do not force WINE= here — let winetricks find wine like the shell does.
+    # Do not force WINE= here; let winetricks find wine like the shell does.
     env1.pop("WINE", None)
     env1.pop("WINESERVER", None)
     env1.setdefault("WINEDLLOVERRIDES", "mshtml=d")

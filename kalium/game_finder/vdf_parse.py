@@ -126,7 +126,7 @@ def parse_library_folders_detailed(content: str) -> list[dict]:
         {"path": "/mnt/sdb1/SteamLibrary", "apps": {"489830", "22380", ...}}
 
     Modern nested form includes an ``apps`` map (appid → size). Older flat
-    form only has the path string — ``apps`` is then empty and callers should
+    form only has the path string; ``apps`` is then empty and callers should
     fall back to scanning steamapps/appmanifest_*.acf.
     """
     root = parse_vdf(content)

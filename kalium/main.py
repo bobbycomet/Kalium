@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Kalium entry point — GUI by default, CLI subcommands for automation."""
+"""Kalium entry point: GUI by default, CLI subcommands for automation."""
 
 from __future__ import annotations
 
 import argparse
+
+from kalium import __version__
 import sys
 from pathlib import Path
 
@@ -11,9 +13,9 @@ from pathlib import Path
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="kalium",
-        description="Kalium — Linux Modding Helper (MO2 via Steam/Proton). Author: Bobby Comet.",
+        description="Kalium: Linux Modding Helper (MO2 via Steam/Proton). Author: Bobby Comet.",
     )
-    parser.add_argument("--version", action="version", version="kalium 1.2.1")
+    parser.add_argument("--version", action="version", version=f"kalium {__version__}")
     sub = parser.add_subparsers(dest="cmd")
 
     p_setup = sub.add_parser("setup-mo2", help="Set up existing MO2 with Steam integration")
@@ -204,6 +206,47 @@ def main(argv: list[str] | None = None) -> int:
     p_nexus.add_argument("-u", "--url", required=True, help="Nexus mod page URL")
     p_nexus.add_argument("--api-key", default="", help="Nexus API key")
 
+    p_jf = sub.add_parser(
+        "jackify",
+        help="Install / update / launch Jackify (Wabbajack modlists on Linux)",
+    )
+    jsub = p_jf.add_subparsers(dest="jackify_cmd", required=True)
+    jsub.add_parser("status", help="Show installed Jackify version, location and update state")
+    p_jchk = jsub.add_parser("check", help="Check GitHub for a newer Jackify release")
+    p_jchk.add_argument("--json", action="store_true", help="Emit JSON")
+    p_jchk.add_argument(
+        "--exit-code",
+        action="store_true",
+        help="Exit with status 10 when an update is available (for scripts)",
+    )
+    jsub.add_parser("install", help="Download and install the Jackify AppImage")
+    p_jupd = jsub.add_parser("update", help="Update Jackify to the latest release")
+    p_jupd.add_argument("--force", action="store_true", help="Reinstall even if already up to date")
+    jsub.add_parser("rollback", help="Restore the Jackify AppImage from before the last update")
+    p_jad = jsub.add_parser("adopt", help="Use an existing Jackify AppImage instead of downloading one")
+    p_jad.add_argument("path", type=Path)
+    jsub.add_parser("skip", help="Stop alerting about the current latest version")
+    p_jla = jsub.add_parser("launch", help="Start Jackify (GUI by default)")
+    p_jla.add_argument("--cli", action="store_true", help="Run Jackify's interactive CLI instead")
+    p_jla.add_argument("jackify_args", nargs="*", help="Extra arguments passed to Jackify")
+
+    p_wj = sub.add_parser("wabbajack", help="Install Wabbajack modlists (engine managed by Kalium)")
+    wsub = p_wj.add_subparsers(dest="wabbajack_cmd", required=True)
+    p_wi = wsub.add_parser("info", help="Show what a .wabbajack file contains")
+    p_wi.add_argument("file", type=Path)
+    p_we = wsub.add_parser("engine", help="Install, update or inspect the install engine")
+    p_we.add_argument("action", choices=["status", "install", "update"])
+    p_we.add_argument("--engine", choices=["kalijack", "clf3"], default=None)
+    p_wn = wsub.add_parser("install", help="Install a modlist, then set it up in Steam/Proton")
+    p_wn.add_argument("file", type=Path)
+    p_wn.add_argument("-d", "--downloads", type=Path, default=None, help="Downloads folder (default: <data>/Downloads)")
+    p_wn.add_argument("-o", "--output", type=Path, default=None, help="Install folder (default: <data>/Modlists/<name>)")
+    p_wn.add_argument("--engine", choices=["kalijack", "clf3"], default=None)
+    p_wn.add_argument("--game-dir", type=Path, default=None, help="Vanilla game folder (default: auto-detect)")
+    p_wn.add_argument("--name", default=None, help="Name for the Steam shortcut (default: modlist name)")
+    p_wn.add_argument("--proton", default=None, help="Proton name or index (see list-protons)")
+    p_wn.add_argument("--no-attach", action="store_true", help="Only install files; skip the Steam/Proton setup")
+
     # Allow bare: kalium "nxm://..."  (desktop / AppImage may pass the URL as argv)
     raw = list(argv) if argv is not None else sys.argv[1:]
     for a in raw:
@@ -226,6 +269,12 @@ def main(argv: list[str] | None = None) -> int:
 
     from kalium.logging_utils import init_logger, log_info
     init_logger()
+
+    if args.cmd == "jackify":
+        return _run_jackify_cli(args)
+
+    if args.cmd == "wabbajack":
+        return _run_wabbajack_cli(args)
 
     if args.cmd == "backpatch-skyrim":
         from kalium.tools.game_depots import get_game, steam_console_commands
@@ -462,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Fixed {n} path field(s) in ModOrganizer.ini "
                   f"(backup saved as ModOrganizer.ini.kalium.bak)")
         else:
-            print("No backslash paths found — nothing to fix.")
+            print("No backslash paths found; nothing to fix.")
         return 0
 
     if args.cmd == "set-theme":
@@ -475,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
         if ok:
             print(f"MO2 theme set to {args.style} (backup saved as ModOrganizer.ini.kalium.bak)")
             return 0
-        print(f"Could not set theme — check the Kalium log for details.")
+        print(f"Could not set theme; check the Kalium log for details.")
         return 1
 
 
@@ -494,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
             mb = args.max_memory // (1024 * 1024)
             print(f"[vfs] max_memory={args.max_memory} ({mb} MiB) → {mo2 / 'ModOrganizer.ini'}")
             return 0
-        print("ModOrganizer.ini not found yet — launch MO2 once, then re-run.")
+        print("ModOrganizer.ini not found yet; launch MO2 once, then re-run.")
         return 1
 
     if args.cmd == "install-nexus-plugin":
@@ -579,6 +628,192 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
 
+    return 0
+
+
+def _run_jackify_cli(args) -> int:
+    """`kalium jackify ...`: manage the Jackify (Wabbajack for Linux) AppImage."""
+    import json
+
+    import kalium.jackify as jf
+    from kalium.config import AppConfig
+
+    cfg = AppConfig.load()
+    cmd = args.jackify_cmd
+
+    try:
+        if cmd == "status":
+            st = jf.check_for_update(cfg)  # throttled; uses cached latest between checks
+            print("Jackify (Wabbajack for Linux)")
+            print(jf.format_status(cfg, st))
+            print(f"\n{jf.describe_status(st)}")
+            for note in jf.environment_notes(cfg):
+                print(f"  ⚠ {note}")
+            return 0
+
+        if cmd == "check":
+            st = jf.check_for_update(cfg, force=True)  # explicit check: always ask GitHub
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "installed": st.installed,
+                            "path": str(st.path) if st.path else None,
+                            "installed_version": st.installed_version,
+                            "latest_version": st.latest_version,
+                            "update_available": st.update_available,
+                            "skipped": st.skipped,
+                            "error": st.error or None,
+                        },
+                        indent=2,
+                    )
+                )
+            else:
+                print(jf.describe_status(st))
+                if st.release and st.update_available and st.release.notes:
+                    print("\nRelease notes:\n" + st.release.notes[:1500])
+            if st.error and not st.latest_version:
+                return 1
+            return 10 if (args.exit_code and st.alert) else 0
+
+        if cmd in ("install", "update"):
+            ctx = jf.ConsoleContext()
+            if cmd == "install" and jf.appimage_path(cfg).is_file():
+                print(f"Jackify is already installed at {jf.appimage_path(cfg)}: use `kalium jackify update`.")
+                return 0
+            result = jf.install_or_update_jackify(
+                cfg, ctx=ctx, force=bool(getattr(args, "force", False))
+            )
+            print(f"\nJackify {result.version}: {result.action}: {result.path}")
+            for note in jf.environment_notes(cfg):
+                print(f"  ⚠ {note}")
+            return 0
+
+        if cmd == "rollback":
+            r = jf.rollback_update(cfg)
+            print(f"Rolled back to Jackify {r.version} ({r.path})")
+            return 0
+
+        if cmd == "adopt":
+            ver = jf.adopt_existing(cfg, args.path)
+            print(f"Using existing Jackify {ver}: {jf.appimage_path(cfg)}")
+            return 0
+
+        if cmd == "skip":
+            latest = cfg.jackify_latest_version
+            installed = jf.get_installed_version(cfg)
+            if not latest or not installed or not jf.is_newer(latest, installed):
+                print("No newer Jackify version known; nothing to skip (run `kalium jackify check`).")
+                return 1
+            jf.skip_version(cfg, latest)
+            print(f"Will not alert again for Jackify {latest} (a newer release alerts again).")
+            return 0
+
+        if cmd == "launch":
+            if args.cli:
+                return jf.run_jackify_cli(cfg, args.jackify_args)
+            pid = jf.launch_jackify(cfg, args.jackify_args)
+            print(f"Started Jackify (pid {pid})")
+            return 0
+    except jf.JackifyError as e:
+        print(f"Jackify: {e}")
+        return 1
+    return 0
+
+
+def _run_wabbajack_cli(args) -> int:
+    """`kalium wabbajack ...`: Wabbajack modlist installs via a managed engine."""
+    import re
+
+    import kalium.wabbajack as wj
+    from kalium.config import AppConfig
+    from kalium.installers.task import TaskContext
+
+    cfg = AppConfig.load()
+    cmd = args.wabbajack_cmd
+    ctx = TaskContext(
+        status_callback=lambda m: print(f"[STATUS] {m}"),
+        log_callback=lambda m: print(m),
+        progress_callback=lambda p: print(f"\r[PROGRESS] {int(p*100)}%", end="", flush=True),
+        cancel_flag=lambda: False,
+    )
+    try:
+        if cmd == "info":
+            i = wj.read_modlist_info(args.file)
+            print(f"{i.name} {i.version}  by {i.author}")
+            print(f"Game: {i.game_name or i.game_type}   NSFW: {'yes' if i.nsfw else 'no'}")
+            print(f"Files: {i.archive_count}   Download size: {wj.human_size(i.download_size)}")
+            print("Sources: " + ", ".join(f"{k} {v}" for k, v in sorted(i.sources.items())))
+            if i.nexus_archives:
+                print(f"Needs a Nexus API key ({i.nexus_archives} Nexus files); Premium avoids manual downloads.")
+            g = wj.find_game_dir(i)
+            print(f"Game folder: {g[1] if g else 'not detected'}")
+            return 0
+
+        if cmd == "engine":
+            eid = args.engine or cfg.wabbajack_engine
+            if args.action == "status":
+                for e in ([wj.get_engine(eid)] if args.engine else wj.ENGINES.values()):
+                    st = wj.engine_status(e.id, check=True)
+                    line = f"{e.name}: " + (f"{st.version} installed" if st.installed else "not installed")
+                    if st.latest:
+                        line += f" (latest {st.latest}{', update available' if st.update_available else ''})"
+                    if st.error:
+                        line += f" [{st.error}]"
+                    print(line + f" ({e.note})")
+                return 0
+            path = wj.install_engine(eid, ctx=ctx, force=False)
+            print(f"\n{wj.get_engine(eid).name} ready: {path}")
+            return 0
+
+        if cmd == "install":
+            eid = args.engine or cfg.wabbajack_engine
+            info = wj.read_modlist_info(args.file)
+            if not wj.engine_path(eid):
+                print(f"{wj.get_engine(eid).name} is not installed; downloading it first…")
+                wj.install_engine(eid, ctx=ctx)
+            dl = args.downloads or Path(cfg.wabbajack_downloads_dir or cfg.get_data_path() / "Downloads")
+            safe = re.sub(r"[^\w .-]", "_", info.name)
+            out = args.output or Path(cfg.wabbajack_install_root or cfg.get_data_path() / "Modlists") / safe
+            proton = None
+            if not args.no_attach:
+                from kalium.steam import find_steam_protons
+
+                protons = find_steam_protons()
+                if not protons:
+                    print("No Proton found (use --no-attach to skip the Steam setup).")
+                    return 1
+                proton = protons[0]
+                if args.proton:
+                    proton = (
+                        protons[int(args.proton)]
+                        if args.proton.isdigit()
+                        else next(p for p in protons if p.name.lower() == args.proton.lower())
+                    )
+
+            def manual(items) -> bool:
+                print(f"\n{len(items)} file(s) need a manual download. Save them into {dl}:")
+                for it in items:
+                    print(f"  - {it.file_name}\n      {it.url}")
+                try:
+                    return input("Press Enter when they are in place (or type 'q' to stop): ").strip().lower() != "q"
+                except EOFError:
+                    return False
+
+            res = wj.install_modlist(
+                cfg, args.file, dl, out, ctx=ctx, engine_id=eid, game_dir=args.game_dir,
+                manual_cb=manual, attach=not args.no_attach, instance_name=args.name, proton=proton,
+            )
+            print(f"\nInstalled to {res.install_dir}")
+            if res.steam_app_id:
+                print(f"Steam AppID {res.steam_app_id}. Fully exit Steam and start it again to see the shortcut.")
+            return 0
+    except wj.WabbajackError as e:
+        print(f"Wabbajack: {e}")
+        return 1
+    except Exception as e:  # setup_existing_mo2 raises RuntimeError etc.
+        print(f"Wabbajack: {e}")
+        return 1
     return 0
 
 

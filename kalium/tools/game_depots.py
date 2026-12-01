@@ -3,7 +3,7 @@
 Games: Skyrim SE, Fallout 4, Starfield, Cyberpunk 2077, The Witcher 3.
 
 Each target lists (depot_id, manifest_id) tuples. Optional DLC depots are
-included where the user provided them — only download DLC depots you own.
+included where the user provided them; only download DLC depots you own.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ class BackpatchTarget:
     label: str
     depots: tuple[tuple[int, int], ...]  # (depot_id, manifest_id)
     notes: str = ""
-    # Optional depots (DLC / language) — shown in commands but marked optional
+    # Optional depots (DLC / language): shown in commands but marked optional
     optional_depots: tuple[tuple[int, int, str], ...] = ()  # (depot, manifest, label)
 
 
@@ -73,7 +73,7 @@ class BackpatchGame:
 
 
 # ---------------------------------------------------------------------------
-# Skyrim Special Edition (489830) — full three-depot sets for reliable
+# Skyrim Special Edition (489830): full three-depot sets for reliable
 # version matching (base / core / exe). Community-canonical manifests.
 # ---------------------------------------------------------------------------
 _SKYRIM = BackpatchGame(
@@ -202,9 +202,9 @@ _STARFIELD = BackpatchGame(
             ),
             notes="Depots 1716741 (engine/exe) + 1716742 (Data).",
             optional_depots=(
-                (2401180, 0, "Digital Premium Edition (manifest TBD — only if owned)"),
-                (2401181, 0, "Pre-order bonus (manifest TBD — only if owned)"),
-                (2721670, 0, "Shattered Space DLC (manifest TBD — only if owned)"),
+                (2401180, 0, "Digital Premium Edition (manifest TBD: only if owned)"),
+                (2401181, 0, "Pre-order bonus (manifest TBD: only if owned)"),
+                (2721670, 0, "Shattered Space DLC (manifest TBD: only if owned)"),
             ),
         ),
         BackpatchTarget(
@@ -251,9 +251,9 @@ _CYBERPUNK = BackpatchGame(
             (
                 (1091500, 7064272183201416489),
                 (1091501, 3935102684525872303),
-                (2138330, 5094071097429923087),  # Phantom Liberty — skip if not owned
+                (2138330, 5094071097429923087),  # Phantom Liberty: skip if not owned
             ),
-            notes="Includes Phantom Liberty depot 2138330 — omit if you do not own the DLC. "
+            notes="Includes Phantom Liberty depot 2138330; omit if you do not own the DLC. "
             "App 1091500 is used for base depots; PL uses app 2138330.",
         ),
         BackpatchTarget(
@@ -322,7 +322,7 @@ _CYBERPUNK = BackpatchGame(
 )
 
 # ---------------------------------------------------------------------------
-# The Witcher 3 — Standard Edition 292030
+# The Witcher 3: Standard Edition 292030
 # ---------------------------------------------------------------------------
 _WITCHER3 = BackpatchGame(
     id="witcher3",
@@ -397,7 +397,7 @@ _WITCHER3 = BackpatchGame(
                 (292032, 6023773199859560416),
             ),
         ),
-        # GOTY edition package (App 499450) — classic 1.32
+        # GOTY edition package (App 499450): classic 1.32
         BackpatchTarget(
             "1.32-goty",
             "1.32 GOTY Edition package (App 499450)",
@@ -406,7 +406,7 @@ _WITCHER3 = BackpatchGame(
                 (504901, 3288127393455986872),
                 (499455, 1071222468431927295),
             ),
-            notes="Standalone GOTY AppID 499450 — use only if that is the package you own.",
+            notes="Standalone GOTY AppID 499450; use only if that is the package you own.",
         ),
     ),
 )
@@ -478,7 +478,7 @@ def steam_console_commands(
         lines.append("# --- optional (only if owned) ---")
         for depot_id, manifest, label in target.optional_depots:
             if manifest == 0:
-                lines.append(f"# {label}: depot {depot_id} (manifest not listed — look up if needed)")
+                lines.append(f"# {label}: depot {depot_id} (manifest not listed: look up if needed)")
                 continue
             lines.append(f"download_depot {game.app_id} {depot_id} {manifest}  # {label}")
 

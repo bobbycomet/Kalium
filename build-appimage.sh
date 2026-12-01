@@ -9,8 +9,9 @@
 #
 # Requirements (host):
 #   - Linux x86_64
-#   - python3 >= 3.10, pip, venv
-#   - curl/wget, tar, file
+#   - python3 (only to bootstrap `uv`; the bundled Python is downloaded), pip, venv
+#   - curl/wget, tar, file, binutils (objdump, for the glibc floor check)
+#   - env: KALIUM_VERSION, KALIUM_MAX_GLIBC (default 2.34), KALIUM_PYTHON (default 3.12)
 # =============================================================================
 set -euo pipefail
 
@@ -18,7 +19,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${1:-$SCRIPT_DIR/dist}"
 APP_NAME="Kalium"
 APP_ID="com.bobbycomet.kalium"
-VERSION="${KALIUM_VERSION:-1.2.1}"
+VERSION="${KALIUM_VERSION:-1.3.0}"
 ARCH="x86_64"
 BUILD="$SCRIPT_DIR/.appimage-build"
 APPDIR="$BUILD/${APP_NAME}.AppDir"
@@ -47,8 +48,6 @@ need python3
 need tar
 need file
 
-PYTHON_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
-echo "    Python: $PYTHON_VER"
 
 # ---------------------------------------------------------------------------
 # Clean / prepare
@@ -58,23 +57,43 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" \
          "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$OUT_DIR"
 
 # ---------------------------------------------------------------------------
-# Bundle Python venv + Kalium into AppDir
+# Bundle a relocatable CPython (python-build-standalone, glibc 2.17 floor) + Kalium
+#
+# A venv would only symlink the *host* python, tying the AppImage to the build
+# machine's glibc. A standalone interpreter plus manylinux wheels keeps the
+# AppImage runnable on glibc >= MAX_GLIBC (default 2.34) regardless of build host.
 # ---------------------------------------------------------------------------
-echo "==> Creating portable virtualenv in AppDir..."
-python3 -m venv "$APPDIR/usr/venv"
-# shellcheck disable=SC1091
-source "$APPDIR/usr/venv/bin/activate"
+MAX_GLIBC="${KALIUM_MAX_GLIBC:-2.34}"
+PY_SERIES="${KALIUM_PYTHON:-3.12}"
+echo "==> Fetching standalone Python ${PY_SERIES}..."
+UVHOME="$BUILD/uv"
+mkdir -p "$UVHOME"
+if ! command -v uv >/dev/null 2>&1; then
+  python3 -m venv "$UVHOME/venv"
+  "$UVHOME/venv/bin/pip" install -q uv
+  export PATH="$UVHOME/venv/bin:$PATH"
+fi
+export UV_PYTHON_INSTALL_DIR="$UVHOME/python"
+uv python install --no-bin "$PY_SERIES"
+PYSRC="$(find "$UV_PYTHON_INSTALL_DIR" -maxdepth 1 -mindepth 1 -type d -name "cpython-${PY_SERIES}*" ! -type l | head -n 1)"
+[ -n "$PYSRC" ] || { echo "ERROR: standalone Python not found" >&2; exit 1; }
+cp -a "$PYSRC" "$APPDIR/usr/python"
+PYBIN="$APPDIR/usr/python/bin/python3"
+# our private copy: drop uv's PEP 668 marker so we can install into it
+find "$APPDIR/usr/python" -name EXTERNALLY-MANAGED -delete
 
-pip install --upgrade pip wheel setuptools >/dev/null
-pip install -r "$SCRIPT_DIR/requirements.txt"
-pip install "$SCRIPT_DIR"
+echo "==> Installing Kalium + dependencies (binary wheels only)..."
+"$PYBIN" -m ensurepip >/dev/null 2>&1 || true
+"$PYBIN" -m pip install --upgrade pip >/dev/null
+"$PYBIN" -m pip install --only-binary=:all: -r "$SCRIPT_DIR/requirements.txt"
+"$PYBIN" -m pip install --no-deps "$SCRIPT_DIR"
+# pip builds inside the source tree; do not leave build/ or egg-info behind
+rm -rf "$SCRIPT_DIR/build" "$SCRIPT_DIR"/*.egg-info
 
-deactivate || true
-
-mkdir -p "$APPDIR/usr/share/kalium"
-cp -a "$SCRIPT_DIR/kalium" "$APPDIR/usr/share/kalium/"
-cp -a "$SCRIPT_DIR/pyproject.toml" "$SCRIPT_DIR/requirements.txt" "$SCRIPT_DIR/LICENSE" \
-      "$SCRIPT_DIR/README.md" "$APPDIR/usr/share/kalium/" 2>/dev/null || true
+# Trim size: stdlib tests, tkinter, caches
+find "$APPDIR/usr/python" -type d \( -name __pycache__ -o -name test -o -name tests -o -name idlelib -o -name tkinter -o -name turtledemo \) \
+  -prune -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$APPDIR/usr/python/share" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
 # AppRun
@@ -85,18 +104,18 @@ cat > "$APPDIR/AppRun" << 'APPRUN'
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-export VIRTUAL_ENV="$HERE/usr/venv"
-export PATH="$VIRTUAL_ENV/bin:$PATH"
-export PYTHONPATH="$HERE/usr/share/kalium:${PYTHONPATH:-}"
+PYROOT="$HERE/usr/python"
+export PATH="$PYROOT/bin:$PATH"
+unset PYTHONHOME PYTHONPATH
 
-PY_SITE="$("$VIRTUAL_ENV/bin/python" -c 'import site; print(site.getsitepackages()[0])' 2>/dev/null || true)"
+PY_SITE="$("$PYROOT/bin/python3" -c 'import site; print(site.getsitepackages()[0])' 2>/dev/null || true)"
 if [ -n "${PY_SITE:-}" ]; then
-  export QT_PLUGIN_PATH="${PY_SITE}/PyQt6/Qt6/plugins:${QT_PLUGIN_PATH:-}"
-  export QT_QPA_PLATFORM_PLUGIN_PATH="${PY_SITE}/PyQt6/Qt6/plugins/platforms:${QT_QPA_PLATFORM_PLUGIN_PATH:-}"
+  export QT_PLUGIN_PATH="${PY_SITE}/PyQt6/Qt6/plugins"
+  export QT_QPA_PLATFORM_PLUGIN_PATH="${PY_SITE}/PyQt6/Qt6/plugins/platforms"
   export LD_LIBRARY_PATH="${PY_SITE}/PyQt6/Qt6/lib:${LD_LIBRARY_PATH:-}"
 fi
 
-exec "$VIRTUAL_ENV/bin/python" -m kalium.main "$@"
+exec "$PYROOT/bin/python3" -m kalium.main "$@"
 APPRUN
 chmod +x "$APPDIR/AppRun"
 
@@ -120,7 +139,7 @@ EOF
 cp "$APPDIR/${APP_NAME}.desktop" "$APPDIR/usr/share/applications/${APP_ID}.desktop"
 
 # ---------------------------------------------------------------------------
-# Icons — use bundled Kalium art
+# Icons: use bundled Kalium art
 echo "==> Writing icons..."
 ICON_SRC=""
 for candidate in \
@@ -147,7 +166,7 @@ if [ -n "$ICON_SRC" ]; then
   cp "$ICON_SRC" "$APPDIR/usr/share/kalium/kalium/resources/icons/kalium.png"
   echo "    Icon: $ICON_SRC"
 else
-  echo "WARNING: kalium.png not found — generating placeholder"
+  echo "WARNING: kalium.png not found: generating placeholder"
   python3 - "$APPDIR" << 'ICONPY'
 import struct, zlib, sys
 from pathlib import Path
@@ -170,6 +189,25 @@ ICONPY
 fi
 
 ln -sfn kalium.png "$APPDIR/.DirIcon"
+
+# ---------------------------------------------------------------------------
+# glibc floor check: highest GLIBC_x.y symbol required by any bundled ELF
+# ---------------------------------------------------------------------------
+echo "==> Checking glibc requirement (must be <= ${MAX_GLIBC})..."
+if command -v objdump >/dev/null 2>&1; then
+  NEED="$(find "$APPDIR" -type f -size +0 -print0 2>/dev/null \
+    | while IFS= read -r -d '' f; do
+        if [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = "7f454c46" ]; then objdump -T "$f" 2>/dev/null || true; fi
+      done \
+    | grep -o 'GLIBC_[0-9]\+\.[0-9]\+\(\.[0-9]\+\)\?' | sed 's/GLIBC_//' | sort -V | tail -n 1 || true)"
+  echo "    Highest required: glibc ${NEED:-unknown}"
+  if [ -n "${NEED:-}" ] && [ "$(printf '%s\n%s\n' "$NEED" "$MAX_GLIBC" | sort -V | tail -n 1)" != "$MAX_GLIBC" ]; then
+    echo "ERROR: bundle needs glibc $NEED > $MAX_GLIBC" >&2
+    exit 1
+  fi
+else
+  echo "    (objdump missing: skipped; install binutils to enforce the floor)"
+fi
 
 # Download appimagetool
 # ---------------------------------------------------------------------------
@@ -201,7 +239,7 @@ run_appimagetool() {
     return 0
   fi
   if grep -qiE 'fuse|fusermount|permission|AppImages require' "$err" 2>/dev/null; then
-    echo "    FUSE not available — extracting appimagetool..."
+    echo "    FUSE not available: extracting appimagetool..."
     (
       cd "$TOOL_DIR"
       rm -rf squashfs-root

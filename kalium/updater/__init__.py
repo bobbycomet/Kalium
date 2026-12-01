@@ -1,4 +1,4 @@
-"""In-place updater (GitHub releases — bobbycomet/Kalium)."""
+"""In-place updater (GitHub releases: bobbycomet/Kalium)."""
 
 from __future__ import annotations
 

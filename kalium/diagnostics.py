@@ -1,4 +1,4 @@
-"""Kalium system diagnostics — health checks + GitHub-ready reports."""
+"""Kalium system diagnostics: health checks + GitHub-ready reports."""
 
 from __future__ import annotations
 
@@ -141,11 +141,11 @@ def _usvfs_version(mo2_path: Path) -> Optional[str]:
     for p in backups:
         ver = p.name.replace(".kalium_usvfs_backup_", "")
         if ver:
-            return f"{ver} (from Kalium backup marker — current dll present)"
+            return f"{ver} (from Kalium backup marker; current dll present)"
     # Size heuristic is unreliable; report present
     try:
         size = dll.stat().st_size
-        return f"present (usvfs_x64.dll {size} bytes; version unknown — no Kalium marker)"
+        return f"present (usvfs_x64.dll {size} bytes; version unknown: no Kalium marker)"
     except OSError:
         return "present (version unknown)"
 
@@ -174,7 +174,7 @@ def _loot_status(mo2_path: Path) -> CheckResult:
     return CheckResult(
         "LOOT (portable)",
         CheckStatus.WARN,
-        f"not under {mo2_path / 'LOOT'} — Settings → Install LOOT",
+        f"not under {mo2_path / 'LOOT'}: Settings → Install LOOT",
     )
 
 
@@ -195,7 +195,7 @@ def _inspect_mo2_instance(
             CheckResult(
                 f"MO2 [{label}] ModOrganizer.exe",
                 CheckStatus.FAIL,
-                f"not found at {install_path} — browse to the folder that contains ModOrganizer.exe",
+                f"not found at {install_path}; browse to the folder that contains ModOrganizer.exe",
                 meta={"install_path": str(install_path), "app_id": app_id},
             )
         )
@@ -221,7 +221,7 @@ def _inspect_mo2_instance(
         detail = ver or "present"
         if ver and "0.5.6" in ver:
             status = CheckStatus.WARN
-            detail = f"{ver} — update to 0.5.7.2 recommended"
+            detail = f"{ver}: update to 0.5.7.2 recommended"
         checks.append(CheckResult(f"MO2 [{label}] USVFS", status, detail))
     else:
         checks.append(
@@ -258,7 +258,7 @@ def _inspect_mo2_instance(
                 CheckResult(
                     f"MO2 [{label}] managed game",
                     CheckStatus.WARN,
-                    "gameName/gamePath missing in ModOrganizer.ini — portable instance may fail to open",
+                    "gameName/gamePath missing in ModOrganizer.ini; portable instance may fail to open",
                 )
             )
     else:
@@ -266,7 +266,7 @@ def _inspect_mo2_instance(
             CheckResult(
                 f"MO2 [{label}] ModOrganizer.ini",
                 CheckStatus.WARN,
-                "ini not created yet — launch MO2 once",
+                "ini not created yet; launch MO2 once",
             )
         )
 
@@ -319,7 +319,7 @@ def _discover_mo2_candidates(extra_paths: Optional[list[Path]] = None) -> list[t
     for ep in extra_paths or []:
         _add(f"manual:{Path(ep).name}", Path(ep))
 
-    # Heuristic scan — only if nothing managed yet
+    # Heuristic scan: only if nothing managed yet
     if not found:
         home = Path.home()
         for base in (
@@ -459,7 +459,7 @@ def run_diagnostics(
             CheckResult(
                 "MO2 instance detected",
                 CheckStatus.WARN,
-                "no managed instances and no path provided — "
+                "no managed instances and no path provided; "
                 "run MO2 setup, or set MO2 folder on the Diagnostics page",
             )
         )
@@ -497,7 +497,7 @@ def run_diagnostics(
                 CheckResult(
                     "Proton detected",
                     CheckStatus.FAIL,
-                    "no Proton 10+ found — install Proton Experimental or GE-Proton 10+",
+                    "no Proton 10+ found; install Proton Experimental or GE-Proton 10+",
                 )
             )
     except Exception as e:
@@ -522,7 +522,7 @@ def run_diagnostics(
                 CheckResult(
                     "STEAM_COMPAT_MOUNTS",
                     CheckStatus.WARN,
-                    "empty — secondary drives may be invisible inside Proton",
+                    "empty: secondary drives may be invisible inside Proton",
                 )
             )
     except Exception as e:
@@ -551,7 +551,7 @@ def run_diagnostics(
                 CheckResult(
                     "NXM handler registered",
                     CheckStatus.WARN,
-                    "no active instance — enable NXM in Settings after MO2 setup",
+                    "no active instance: enable NXM in Settings after MO2 setup",
                 )
             )
         try:
@@ -580,13 +580,56 @@ def run_diagnostics(
                 CheckResult(
                     "Steam process",
                     CheckStatus.WARN,
-                    "Steam is running — exit fully before installing/repairing shortcuts",
+                    "Steam is running: exit fully before installing/repairing shortcuts",
                 )
             )
         else:
             checks.append(CheckResult("Steam process", CheckStatus.OK, "not running"))
     except Exception:
         checks.append(CheckResult("Steam process", CheckStatus.SKIP, "could not determine"))
+
+    # --- Jackify (Wabbajack) --- local state only; never touches the network
+    try:
+        import kalium.jackify as jackify
+        from kalium.config import AppConfig
+
+        jcfg = AppConfig.load()
+        jpath = jackify.appimage_path(jcfg)
+        if not jpath.is_file():
+            checks.append(
+                CheckResult("Jackify (Wabbajack)", CheckStatus.SKIP, "not installed (optional: Wabbajack tab)")
+            )
+        else:
+            jver = jackify.get_installed_version(jcfg)
+            latest = jcfg.jackify_latest_version or None
+            if not jver:
+                checks.append(
+                    CheckResult(
+                        "Jackify (Wabbajack)",
+                        CheckStatus.WARN,
+                        f"{jpath} did not report a version (libfuse2 missing?)",
+                    )
+                )
+            elif latest and jackify.is_newer(latest, jver):
+                checks.append(
+                    CheckResult(
+                        "Jackify (Wabbajack)",
+                        CheckStatus.WARN,
+                        f"v{jver} installed, v{latest} available; Wabbajack tab → Update Jackify",
+                    )
+                )
+            else:
+                checks.append(CheckResult("Jackify (Wabbajack)", CheckStatus.OK, f"v{jver} at {jpath}"))
+            if not jackify.fuse2_available():
+                checks.append(
+                    CheckResult(
+                        "libfuse2 (Jackify AppImage)",
+                        CheckStatus.WARN,
+                        "not found: install fuse2/libfuse2 for normal AppImage start-up",
+                    )
+                )
+    except Exception as e:
+        checks.append(CheckResult("Jackify (Wabbajack)", CheckStatus.SKIP, str(e)[:120]))
 
     # Summary
     fails = sum(1 for c in checks if c.status == CheckStatus.FAIL)
@@ -632,14 +675,14 @@ def _loot_external_warning(mo2_path: Optional[Path]) -> CheckResult:
             return CheckResult(
                 "External LOOT",
                 CheckStatus.WARN,
-                "unsupported under Proton — prefer Kalium portable LOOT next to MO2",
+                "unsupported under Proton: prefer Kalium portable LOOT next to MO2",
                 meta={"path": str(candidate)},
             )
     if which:
         return CheckResult(
             "External LOOT",
             CheckStatus.WARN,
-            f"system binary at {which} — unsupported under Proton",
+            f"system binary at {which}; unsupported under Proton",
         )
     return CheckResult(
         "LOOT",
@@ -897,7 +940,7 @@ def format_list_mo2(instances: Optional[list[dict]] = None) -> str:
     instances = instances if instances is not None else list_mo2_instances()
     lines = ["Installed MO2 Instances", ""]
     if not instances:
-        lines.append("  (none — run MO2 setup in Kalium)")
+        lines.append("  (none: run MO2 setup in Kalium)")
         return "\n".join(lines)
     for i, inst in enumerate(instances, 1):
         mark = "  ✓ NXM" if inst.get("nxm_active") else ""
@@ -920,14 +963,14 @@ def build_status_report() -> str:
     lines.append("MO2")
     if not instances:
         lines.append("  Instance: (none managed)")
-        lines.append("  Path: —")
-        lines.append("  Proton: —")
-        lines.append("  USVFS: —")
-        lines.append("  VFS memory: —")
-        lines.append("  LOOT: —")
+        lines.append("  Path: n/a")
+        lines.append("  Proton: n/a")
+        lines.append("  USVFS: n/a")
+        lines.append("  VFS memory: n/a")
+        lines.append("  LOOT: n/a")
         lines.append("  NXM: ✗")
-        lines.append("  Steam shortcut: —")
-        lines.append("  Collections: —")
+        lines.append("  Steam shortcut: n/a")
+        lines.append("  Collections: n/a")
     else:
         inst = next((i for i in instances if i.get("nxm_active")), instances[0])
         lines.append(f"  Instance: {inst['name']}")
@@ -941,7 +984,7 @@ def build_status_report() -> str:
         lines.append(f"  Steam shortcut: {'✓' if inst.get('app_id') else '✗'}")
         lines.append(f"  Collections: {'✓' if inst.get('collections') else '✗'}")
         if len(instances) > 1:
-            lines.append(f"  (+{len(instances)-1} other managed instance(s) — see kalium list-mo2)")
+            lines.append(f"  (+{len(instances)-1} other managed instance(s): see kalium list-mo2)")
     lines.append("")
 
     lines.append("Game")
@@ -969,13 +1012,23 @@ def build_status_report() -> str:
                 except OSError:
                     pass
             runtime = _skyrim_runtime_guess(game_dir)
-            lines.append(f"  Runtime: {runtime or '(unknown — launch once or run backpatch diagnose)'}")
+            lines.append(f"  Runtime: {runtime or '(unknown: launch once or run backpatch diagnose)'}")
             if compat:
                 lines.append(f"  CompatData: {compat}")
         else:
             lines.append("  Skyrim SE: not detected")
     except Exception as e:
         lines.append(f"  Skyrim SE: error ({e})")
+    lines.append("")
+
+    lines.append("Wabbajack (Jackify)")
+    try:
+        import kalium.jackify as jackify
+        from kalium.config import AppConfig
+
+        lines.append(jackify.format_status(AppConfig.load()))
+    except Exception as e:
+        lines.append(f"  error: {e}")
     lines.append("")
 
     lines.append("Environment")
@@ -1002,18 +1055,18 @@ def build_status_report() -> str:
         from kalium.steam.shortcuts import is_steam_running
 
         if is_steam_running():
-            warnings.append("Steam is running — exit fully before shortcut install/repair")
+            warnings.append("Steam is running: exit fully before shortcut install/repair")
     except Exception:
         pass
     if instances:
         for inst in instances:
             us = (inst.get("usvfs") or "")
             if "0.5.6" in us:
-                warnings.append(f"{inst['name']}: USVFS {us} — update to 0.5.7.2 recommended")
+                warnings.append(f"{inst['name']}: USVFS {us}: update to 0.5.7.2 recommended")
             if not inst.get("exe_ok"):
                 warnings.append(f"{inst['name']}: ModOrganizer.exe missing at {inst['install_path']}")
             if not inst.get("loot"):
-                warnings.append(f"{inst['name']}: portable LOOT not found — Settings → Install LOOT")
+                warnings.append(f"{inst['name']}: portable LOOT not found; Settings → Install LOOT")
     lines.append("Warnings")
     if warnings:
         for w in warnings:

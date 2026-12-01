@@ -72,7 +72,7 @@ def install_usvfs(
     mo2_install_path = Path(mo2_install_path)
     if not (mo2_install_path / "ModOrganizer.exe").is_file():
         raise RuntimeError(
-            f"ModOrganizer.exe not found in {mo2_install_path} — "
+            f"ModOrganizer.exe not found in {mo2_install_path}; "
             "point at the MO2 instance root."
         )
 

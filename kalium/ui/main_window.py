@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from enum import Enum, auto
 from pathlib import Path
@@ -54,6 +55,8 @@ from kalium.nxm import NxmHandler, activate_from_managed, activate_for_install, 
 from kalium.steam import detect_steam_path_checked, find_steam_protons, get_steam_accounts
 from kalium.ui.theme import STYLESHEET
 from kalium.updater import check_for_updates, can_self_update
+import kalium.jackify as jackify
+import kalium.wabbajack as wabbajack
 
 
 
@@ -93,6 +96,7 @@ class Page(Enum):
     FIRST_RUN = auto()
     GETTING_STARTED = auto()
     MO2 = auto()
+    WABBAJACK = auto()
     MARKETPLACE = auto()
     DIAGNOSTICS = auto()
     SETTINGS = auto()
@@ -105,6 +109,12 @@ class WorkerSignals(QObject):
     progress = pyqtSignal(float)
     finished = pyqtSignal(object)
     error = pyqtSignal(str)
+
+
+class ManualDownloadBus(QObject):
+    """Worker thread -> GUI thread request: 'these files need a manual download'."""
+
+    request = pyqtSignal(object, object, object)  # items, threading.Event, result dict
 
 
 class InstallWorker(QThread):
@@ -150,7 +160,7 @@ class RepairMo2Dialog(QDialog):
         app_id: int,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Repair MO2 — staged recovery")
+        self.setWindowTitle("Repair MO2: staged recovery")
         self.setMinimumWidth(620)
         self.install_path = Path(install_path)
         self.instance_name = instance_name
@@ -165,7 +175,7 @@ class RepairMo2Dialog(QDialog):
 
         lay = QVBoxLayout(self)
 
-        title = QLabel("Repair MO2 — same instance / same Proton prefix")
+        title = QLabel("Repair MO2: same instance / same Proton prefix")
         title.setObjectName("section")
         lay.addWidget(title)
 
@@ -179,7 +189,7 @@ class RepairMo2Dialog(QDialog):
         head.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(head)
 
-        # MO2 install path — always user-selectable (never assume a drive letter/mount)
+        # MO2 install path: always user-selectable (never assume a drive letter/mount)
         mo2_box = QGroupBox("MO2 install folder (contains ModOrganizer.exe)")
         mo2_lay = QVBoxLayout(mo2_box)
         mo2_row = QHBoxLayout()
@@ -224,7 +234,7 @@ class RepairMo2Dialog(QDialog):
             ("downloads", "downloads/ (optional, often large)"),
             ("profiles", "profiles/"),
             ("stylesheets", "stylesheets/"),
-            ("overwrite", "overwrite/ (optional — may include generated files)"),
+            ("overwrite", "overwrite/ (optional: may include generated files)"),
         ):
             cb = QCheckBox(label)
             cb.setChecked(name in ("mods", "profiles", "stylesheets"))
@@ -282,7 +292,7 @@ class RepairMo2Dialog(QDialog):
         sl.addWidget(self.btn_repair)
 
         test = QLabel(
-            "3. Test — Launch MO2 from Steam, confirm the original problem is gone, "
+            "3. Test: Launch MO2 from Steam, confirm the original problem is gone, "
             "then fully exit Steam and MO2 before restoring."
         )
         test.setWordWrap(True)
@@ -290,11 +300,11 @@ class RepairMo2Dialog(QDialog):
 
         self.btn_restore = QPushButton("4. Restore instance data from backup")
         self.btn_restore.setEnabled(False)
-        self.btn_restore.setToolTip("Separate step — only after you have tested the repair.")
+        self.btn_restore.setToolTip("Separate step: only after you have tested the repair.")
         self.btn_restore.clicked.connect(self._run_restore)
         sl.addWidget(self.btn_restore)
 
-        self.btn_skip_backup = QPushButton("Skip backup — repair application only")
+        self.btn_skip_backup = QPushButton("Skip backup: repair application only")
         self.btn_skip_backup.setToolTip(
             "No Kalium backup. You are responsible for any manual backup/restore."
         )
@@ -393,7 +403,7 @@ class RepairMo2Dialog(QDialog):
             )
         except Exception:
             self.backup_suggest_label.setText(
-                "Choose your MO2 folder above — backup defaults to a sibling MO2_backups/ folder."
+                "Choose your MO2 folder above; backup defaults to a sibling MO2_backups/ folder."
             )
 
     def _browse_backup(self) -> None:
@@ -633,9 +643,28 @@ class MainWindow(QMainWindow):
         self._plugin_bus.status.connect(self._set_plugin_status)
         self._plugin_bus.error.connect(self._set_plugin_status)
         self._plugin_bus.finished.connect(self._on_plugin_finished)
+        # Jackify (Wabbajack) update checks run off the GUI thread and report back via
+        # bound-method slots (queued connections), same pattern as _plugin_bus.
+        self._jackify_status: Optional[jackify.JackifyStatus] = None
+        self._jackify_checking = False
+        self._jackify_prompted: set[str] = set()
+        self._jackify_bus = WorkerSignals()
+        self._jackify_bus.finished.connect(self._on_jackify_status)
+        self._jackify_bus.error.connect(self._on_jackify_check_error)
+        self._jackify_job = WorkerSignals()
+        self._jackify_job.status.connect(self._set_jackify_note)
+        self._jackify_job.finished.connect(self._on_jackify_job_done)
+        self._jackify_job.error.connect(self._on_jackify_job_error)
+        self._wj_info_bus = WorkerSignals()
+        self._wj_info_bus.finished.connect(self._on_wj_info)
+        self._wj_info_bus.error.connect(self._on_wj_info_error)
+        self._wj_manual_bus = ManualDownloadBus()
+        self._wj_manual_bus.request.connect(self._on_wj_manual_request)
+        self._wj_info: Optional[wabbajack.ModlistInfo] = None
         self._goto(Page.GETTING_STARTED if self.config.first_run_completed else Page.FIRST_RUN)
         # Background setup
         threading.Thread(target=self._bg_setup, daemon=True).start()
+        threading.Thread(target=self._jackify_startup_check, daemon=True).start()
 
     def _bg_setup(self) -> None:
         try:
@@ -678,6 +707,7 @@ class MainWindow(QMainWindow):
         for page, text in (
             (Page.GETTING_STARTED, "Getting Started"),
             (Page.MO2, "MO2"),
+            (Page.WABBAJACK, "Wabbajack"),
             (Page.MARKETPLACE, "Marketplace"),
             (Page.DIAGNOSTICS, "Diagnostics"),
             (Page.SETTINGS, "Settings"),
@@ -719,6 +749,7 @@ class MainWindow(QMainWindow):
         self.pages[Page.FIRST_RUN] = self._page_first_run()
         self.pages[Page.GETTING_STARTED] = self._page_getting_started()
         self.pages[Page.MO2] = self._page_mo2()
+        self.pages[Page.WABBAJACK] = self._page_wabbajack()
         self.pages[Page.MARKETPLACE] = self._page_marketplace()
         self.pages[Page.DIAGNOSTICS] = self._page_diagnostics()
         self.pages[Page.SETTINGS] = self._page_settings()
@@ -745,6 +776,8 @@ class MainWindow(QMainWindow):
             self._refresh_nxm_instance_list()
         if page == Page.GETTING_STARTED:
             self._refresh_nxm_status_widgets()
+        if page == Page.WABBAJACK:
+            self._refresh_jackify_ui()
         if page == Page.MARKETPLACE:
             self._refresh_plugins()
         if page == Page.DIAGNOSTICS:
@@ -765,7 +798,7 @@ class MainWindow(QMainWindow):
         t.setObjectName("title")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(t)
-        s = QLabel("Linux Modding Helper — by Bobby Comet\nInspired by the archived NaK project.")
+        s = QLabel("Linux Modding Helper: by Bobby Comet\nInspired by the archived NaK project.")
         s.setObjectName("muted")
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(s)
@@ -907,7 +940,7 @@ class MainWindow(QMainWindow):
         grow.addWidget(self.game_path_edit)
         grow.addWidget(gbrowse)
         lg.addLayout(grow)
-        self.game_skip = QCheckBox("Skip for now (not recommended — instance may fail to open)")
+        self.game_skip = QCheckBox("Skip for now (not recommended: instance may fail to open)")
         lg.addWidget(self.game_skip)
         rg = QHBoxLayout()
         back_g = QPushButton("Back")
@@ -930,7 +963,7 @@ class MainWindow(QMainWindow):
             self.proton_list.setCurrentRow(0)
         l3.addWidget(self.proton_list)
         self.usvfs_check = QCheckBox(
-            "Update USVFS to 0.5.7.2 (recommended — fixes slow launches on Wine/Proton 10.20+)"
+            "Update USVFS to 0.5.7.2 (recommended: fixes slow launches on Wine/Proton 10.20+)"
         )
         self.usvfs_check.setChecked(True)
         self.usvfs_check.setToolTip(
@@ -1240,7 +1273,7 @@ class MainWindow(QMainWindow):
         self.plugin_list.clear()
         self._plugins = list_plugins()
         for p in self._plugins:
-            self.plugin_list.addItem(f"{p.name} — {p.description[:80]}")
+            self.plugin_list.addItem(f"{p.name}: {p.description[:80]}")
 
     def _on_plugin_selected(self, row: int) -> None:
         if row < 0 or row >= len(self._plugins):
@@ -1375,7 +1408,7 @@ class MainWindow(QMainWindow):
         help_lbl.setStyleSheet("color: #9aa0a6;")
         lay.addWidget(help_lbl)
 
-        lay.addWidget(QLabel("MO2 folder (optional — contains ModOrganizer.exe):"))
+        lay.addWidget(QLabel("MO2 folder (optional: contains ModOrganizer.exe):"))
         mo2_row = QHBoxLayout()
         self.diag_mo2_path = QLineEdit()
         self.diag_mo2_path.setPlaceholderText("/path/to/MO2 or …/ModOrganizer.exe")
@@ -1593,7 +1626,7 @@ class MainWindow(QMainWindow):
         nxm_row.addWidget(reg_nxm)
         lay.addLayout(nxm_row)
 
-        # Multi-game Steam depot backpatch — hidden from UI while testing.
+        # Multi-game Steam depot backpatch; hidden from UI while testing.
         # Set True to show the backpatcher panel in Settings again.
         # CLI (kalium backpatch-skyrim …) is unaffected.
         SHOW_BACKPATCH_UI = True
@@ -1604,11 +1637,11 @@ class MainWindow(QMainWindow):
             lay.addWidget(bp_title)
             bp_help = QLabel(
                 "Pin a game to a historical Steam depot build (downpatch). "
-                "Pick the game, then the target version — download_depot commands update automatically.\n\n"
+                "Pick the game, then the target version; download_depot commands update automatically.\n\n"
                 "Skyrim SE apply/merge is fully automated. For other games, use Copy commands → "
                 "Steam Console → Apply already-downloaded depots when content folders are ready.\n\n"
                 "Skyrim SE/AE: ContentCatalog.txt MUST be renamed to ContentCatalog.txt.bak "
-                "when applying depots (required after the 1.7.x Creations update — without it "
+                "when applying depots (required after the 1.7.x Creations update; without it "
                 "1.6.x crashes on load). Use the ContentCatalog browse field below; Apply will "
                 "rename it automatically.\n\n"
                 "Optional DLC depots are listed only when relevant; only download DLC you own."
@@ -1664,10 +1697,10 @@ class MainWindow(QMainWindow):
             bp_c.addWidget(bp_cb)
             lay.addLayout(bp_c)
 
-            # ContentCatalog.txt — required rename for Skyrim SE/AE 1.6.x after 1.7.x
+            # ContentCatalog.txt: required rename for Skyrim SE/AE 1.6.x after 1.7.x
             lay.addWidget(
                 QLabel(
-                    "ContentCatalog.txt (Skyrim SE/AE — required; renamed to .bak on Apply):"
+                    "ContentCatalog.txt (Skyrim SE/AE: required; renamed to .bak on Apply):"
                 )
             )
             bp_cc = QHBoxLayout()
@@ -1678,7 +1711,7 @@ class MainWindow(QMainWindow):
             bp_cc_browse = QPushButton("Browse file…")
             bp_cc_browse.setToolTip(
                 "Select ContentCatalog.txt (or its parent folder). "
-                "On Apply it is renamed to ContentCatalog.txt.bak — required for 1.6.x."
+                "On Apply it is renamed to ContentCatalog.txt.bak; required for 1.6.x."
             )
             bp_cc_browse.clicked.connect(self._browse_bp_catalog)
             bp_cc_auto = QPushButton("Auto-detect")
@@ -1811,7 +1844,7 @@ class MainWindow(QMainWindow):
                 )
             else:
                 self.usvfs_status.setText(
-                    "ModOrganizer.ini not found yet — launch MO2 once so it creates "
+                    "ModOrganizer.ini not found yet; launch MO2 once so it creates "
                     "the ini, then click this button again."
                 )
         except Exception as e:
@@ -1853,7 +1886,7 @@ class MainWindow(QMainWindow):
                     )
                 else:
                     self.usvfs_status.setText(
-                        "LOOT install finished with warnings — check the Kalium log. "
+                        "LOOT install finished with warnings; check the Kalium log. "
                         "If ModOrganizer.ini was missing, launch MO2 once and click again."
                     )
             except Exception as e:
@@ -1863,7 +1896,7 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _ensure_vcrun_for_selected(self) -> None:
-        """WINEPREFIX=<instance pfx> winetricks -q vcrun2022 — same as terminal."""
+        """WINEPREFIX=<instance pfx> winetricks -q vcrun2022; same as terminal."""
         row = self.prefix_list.currentRow()
         if row < 0:
             QMessageBox.warning(self, "Kalium", "Select a managed prefix first.")
@@ -1882,7 +1915,7 @@ class MainWindow(QMainWindow):
         self.usvfs_status.setText(
             f"Running (same as terminal):\n"
             f'WINEPREFIX="{prefix}" winetricks -q vcrun2022\n'
-            f"AppID {p.app_id} — can take several minutes…"
+            f"AppID {p.app_id}: can take several minutes…"
         )
 
         def work():
@@ -1970,7 +2003,7 @@ class MainWindow(QMainWindow):
         t = QLabel("Version")
         t.setObjectName("section")
         lay.addWidget(t)
-        lay.addWidget(QLabel(f"Kalium v{__version__} — by Bobby Comet"))
+        lay.addWidget(QLabel(f"Kalium v{__version__}: by Bobby Comet"))
         lay.addWidget(QLabel("Inspired by archived NaK (SulfurNitride). MIT licensed."))
         self.update_label = QLabel("Click Check for Updates.")
         lay.addWidget(self.update_label)
@@ -1999,13 +2032,540 @@ class MainWindow(QMainWindow):
 
 
 
+    # ----- Wabbajack (Jackify) -----
+    def _page_wabbajack(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        t = QLabel("Wabbajack")
+        t.setObjectName("section")
+        lay.addWidget(t)
+        intro = QLabel(
+            "Kalium installs Wabbajack modlists natively through the Kalijack engine, a Jackify/Wabbajack "
+            "compatibility layer, then sets up the resulting Mod Organizer 2 folder with a Steam shortcut "
+            "and Proton prefix, the same way it does for plain MO2. Jackify also recognizes Kalium's MO2 "
+            "instances, so you can use either tool on the same setup."
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self._build_wj_section(lay)
+
+        jt = QLabel("Jackify (alternative)")
+        jt.setObjectName("section")
+        lay.addWidget(jt)
+        jintro = QLabel(
+            "Jackify is a separate, official Wabbajack-for-Linux project (not part of Kalium). Kalium can install and update its AppImage "
+            "if you prefer its own interface. Jackify keeps its files in ~/Jackify and ~/.config/jackify, "
+            "separate from Kalium's."
+        )
+        jintro.setWordWrap(True)
+        lay.addWidget(jintro)
+
+        self.jf_alert = QLabel("")
+        self.jf_alert.setWordWrap(True)
+        self.jf_alert.setVisible(False)
+        self.jf_alert.setStyleSheet(
+            "padding: 8px; border-radius: 6px; background: #3a3320; color: #ffd479;"
+        )
+        lay.addWidget(self.jf_alert)
+
+        self.jf_status = QLabel("Checking…")
+        self.jf_status.setWordWrap(True)
+        lay.addWidget(self.jf_status)
+        self.jf_path = QLabel("")
+        self.jf_path.setObjectName("muted")
+        self.jf_path.setWordWrap(True)
+        self.jf_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.jf_path)
+        self.jf_notes = QLabel("")
+        self.jf_notes.setWordWrap(True)
+        self.jf_notes.setStyleSheet("color: #9aa0a6;")
+        lay.addWidget(self.jf_notes)
+
+        row1 = QHBoxLayout()
+        self.jf_install_btn = QPushButton("Install Jackify")
+        self.jf_install_btn.setObjectName("primary")
+        self.jf_install_btn.clicked.connect(self._jackify_install_clicked)
+        row1.addWidget(self.jf_install_btn)
+        self.jf_launch_btn = QPushButton("Launch Jackify")
+        self.jf_launch_btn.clicked.connect(self._jackify_launch_clicked)
+        row1.addWidget(self.jf_launch_btn)
+        lay.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        self.jf_check_btn = QPushButton("Check for Updates")
+        self.jf_check_btn.clicked.connect(lambda: self._refresh_jackify_ui(force_network=True))
+        row2.addWidget(self.jf_check_btn)
+        self.jf_skip_btn = QPushButton("Skip This Version")
+        self.jf_skip_btn.clicked.connect(self._jackify_skip_clicked)
+        row2.addWidget(self.jf_skip_btn)
+        self.jf_rollback_btn = QPushButton("Roll Back")
+        self.jf_rollback_btn.clicked.connect(self._jackify_rollback_clicked)
+        row2.addWidget(self.jf_rollback_btn)
+        lay.addLayout(row2)
+
+        row3 = QHBoxLayout()
+        adopt = QPushButton("Use Existing AppImage…")
+        adopt.clicked.connect(self._jackify_adopt_clicked)
+        row3.addWidget(adopt)
+        releases = QPushButton("Open Releases Page")
+        releases.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(jackify.RELEASES_PAGE))
+        )
+        row3.addWidget(releases)
+        lay.addLayout(row3)
+
+        self.jf_auto_check = QCheckBox("Alert me about Jackify updates when Kalium starts")
+        self.jf_auto_check.setChecked(self.config.jackify_update_check)
+        self.jf_auto_check.toggled.connect(self._jackify_toggle_auto_check)
+        lay.addWidget(self.jf_auto_check)
+
+        lay.addWidget(QLabel("Release notes"))
+        self.jf_release_notes = QTextEdit()
+        self.jf_release_notes.setReadOnly(True)
+        self.jf_release_notes.setMaximumHeight(180)
+        lay.addWidget(self.jf_release_notes)
+        lay.addStretch()
+        return self._wrap_scroll(w)
+
+    # ----- Wabbajack modlist install (native engine) -----
+    def _build_wj_section(self, lay: QVBoxLayout) -> None:
+        t = QLabel("Install a modlist")
+        t.setObjectName("section")
+        lay.addWidget(t)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Engine:"))
+        self.wj_engine_combo = QComboBox()
+        for eid, eng in wabbajack.ENGINES.items():
+            self.wj_engine_combo.addItem(f"{eng.name}: {eng.note}", eid)
+        idx = self.wj_engine_combo.findData(wabbajack.get_engine(self.config.wabbajack_engine).id)
+        self.wj_engine_combo.setCurrentIndex(max(0, idx))
+        self.wj_engine_combo.currentIndexChanged.connect(self._wj_engine_changed)
+        row.addWidget(self.wj_engine_combo, 1)
+        self.wj_engine_btn = QPushButton("Install Engine")
+        self.wj_engine_btn.clicked.connect(self._wj_install_engine_clicked)
+        row.addWidget(self.wj_engine_btn)
+        lay.addLayout(row)
+        self.wj_engine_status = QLabel("")
+        self.wj_engine_status.setObjectName("muted")
+        self.wj_engine_status.setWordWrap(True)
+        lay.addWidget(self.wj_engine_status)
+
+        def path_row(label: str, edit: QLineEdit, slot) -> None:
+            r = QHBoxLayout()
+            r.addWidget(QLabel(label))
+            r.addWidget(edit, 1)
+            b = QPushButton("Browse…")
+            b.clicked.connect(slot)
+            r.addWidget(b)
+            lay.addLayout(r)
+
+        self.wj_file_edit = QLineEdit()
+        self.wj_file_edit.setPlaceholderText("Path to a .wabbajack file")
+        self.wj_file_edit.editingFinished.connect(self._wj_load_info)
+        path_row("Modlist:", self.wj_file_edit, self._wj_browse_file)
+        self.wj_info_label = QLabel("")
+        self.wj_info_label.setWordWrap(True)
+        lay.addWidget(self.wj_info_label)
+        self.wj_dl_edit = QLineEdit(self.config.wabbajack_downloads_dir or str(self.config.get_data_path() / "Downloads"))
+        path_row("Downloads:", self.wj_dl_edit, lambda: self._wj_browse_dir(self.wj_dl_edit))
+        self.wj_out_edit = QLineEdit(self.config.wabbajack_install_root or str(self.config.get_data_path() / "Modlists"))
+        path_row("Install to:", self.wj_out_edit, lambda: self._wj_browse_dir(self.wj_out_edit))
+        self.wj_attach_check = QCheckBox("Create the Steam shortcut and Proton prefix after the install")
+        self.wj_attach_check.setChecked(True)
+        lay.addWidget(self.wj_attach_check)
+        self.wj_install_btn = QPushButton("Install Modlist")
+        self.wj_install_btn.setObjectName("primary")
+        self.wj_install_btn.clicked.connect(self._wj_install_clicked)
+        lay.addWidget(self.wj_install_btn)
+        self.wj_log = QTextEdit()
+        self.wj_log.setReadOnly(True)
+        self.wj_log.setMaximumHeight(200)
+        self.wj_log.document().setMaximumBlockCount(2000)
+        self.wj_log.setPlaceholderText("Engine output appears here.")
+        lay.addWidget(self.wj_log)
+        self._wj_refresh_engine_status()
+
+    def _wj_engine_id(self) -> str:
+        return self.wj_engine_combo.currentData() or wabbajack.DEFAULT_ENGINE
+
+    def _wj_engine_changed(self) -> None:
+        self.config.wabbajack_engine = self._wj_engine_id()
+        self.config.save()
+        self._wj_refresh_engine_status()
+
+    def _wj_refresh_engine_status(self) -> None:
+        st = wabbajack.engine_status(self._wj_engine_id())
+        if st.installed:
+            self.wj_engine_status.setText(f"{st.engine.name} {st.version or ''} installed.")
+            self.wj_engine_btn.setText("Update Engine")
+        else:
+            self.wj_engine_status.setText(f"{st.engine.name} is not installed yet.")
+            self.wj_engine_btn.setText("Install Engine")
+
+    def _wj_install_engine_clicked(self) -> None:
+        if self._jackify_busy():
+            QMessageBox.information(self, "Kalium", "Another installation is already running.")
+            return
+        self.install_banner.setVisible(True)
+        self.install_progress.setValue(0)
+        self.worker = InstallWorker(wabbajack.install_engine, self._wj_engine_id())
+        self.worker.signals.status.connect(self.install_status.setText)
+        self.worker.signals.progress.connect(lambda p: self.install_progress.setValue(int(p * 100)))
+        self.worker.signals.finished.connect(self._on_wj_engine_done)
+        self.worker.signals.error.connect(self._on_wj_error)
+        self.worker.start()
+
+    def _on_wj_engine_done(self, _path) -> None:
+        self.install_banner.setVisible(False)
+        self._wj_refresh_engine_status()
+
+    def _wj_browse_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select a .wabbajack file", str(Path.home() / "Downloads"), "Wabbajack modlist (*.wabbajack);;All files (*)"
+        )
+        if path:
+            self.wj_file_edit.setText(path)
+            self._wj_load_info()
+
+    def _wj_browse_dir(self, edit: QLineEdit) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Select folder", edit.text() or str(Path.home()))
+        if d:
+            edit.setText(d)
+
+    def _wj_load_info(self) -> None:
+        path = self.wj_file_edit.text().strip()
+        if not path:
+            return
+        self.wj_info_label.setText("Reading modlist…")
+
+        def work() -> None:
+            try:
+                self._wj_info_bus.finished.emit(wabbajack.read_modlist_info(path))
+            except Exception as e:
+                self._wj_info_bus.error.emit(str(e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_wj_info(self, info) -> None:
+        self._wj_info = info
+        src = ", ".join(f"{n} {k}" for k, n in sorted(info.sources.items()))
+        self.wj_info_label.setText(
+            f"{info.name} {info.version} by {info.author}; {info.game_name or info.game_type}\n"
+            f"{info.archive_count} files, about {wabbajack.human_size(info.download_size)} to download ({src})."
+        )
+
+    def _on_wj_info_error(self, msg: str) -> None:
+        self._wj_info = None
+        self.wj_info_label.setText(msg)
+
+    def _wj_install_clicked(self) -> None:
+        if self._jackify_busy():
+            QMessageBox.information(self, "Kalium", "Another installation is already running.")
+            return
+        wj_file = self.wj_file_edit.text().strip()
+        if not wj_file or not Path(wj_file).is_file():
+            QMessageBox.warning(self, "Kalium", "Choose a .wabbajack file first.")
+            return
+        eid = self._wj_engine_id()
+        if not wabbajack.engine_path(eid):
+            QMessageBox.warning(self, "Kalium", f"Install the {wabbajack.get_engine(eid).name} engine first.")
+            return
+        info = self._wj_info if (self._wj_info and str(self._wj_info.path) == str(Path(wj_file).expanduser())) else None
+        name = (info.name if info else Path(wj_file).stem).strip() or "Modlist"
+        root = Path(self.wj_out_edit.text().strip())
+        out = root / re.sub(r"[^\w .-]", "_", name)
+        dl = Path(self.wj_dl_edit.text().strip())
+        if out.exists() and any(out.iterdir()):
+            if QMessageBox.question(
+                self, "Kalium", f"{out} already has files. Install into it anyway?"
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        self.config.wabbajack_downloads_dir = str(dl)
+        self.config.wabbajack_install_root = str(root)
+        self.config.save()
+        proton = None
+        if self.wj_attach_check.isChecked():
+            if not self.protons:
+                QMessageBox.warning(self, "Kalium", "No Proton 10+ found (needed for the Steam shortcut).")
+                return
+            proton = self.protons[max(0, self.proton_list.currentRow())]
+        self.wj_log.clear()
+        self.install_banner.setVisible(True)
+        self.install_progress.setValue(0)
+        self.wj_install_btn.setEnabled(False)
+        self.worker = InstallWorker(
+            wabbajack.install_modlist,
+            self.config,
+            Path(wj_file),
+            dl,
+            out,
+            engine_id=eid,
+            attach=self.wj_attach_check.isChecked(),
+            proton=proton,
+            manual_cb=self._wj_manual_cb,
+        )
+        self.worker.signals.status.connect(self.install_status.setText)
+        self.worker.signals.log.connect(self.wj_log.append)
+        self.worker.signals.finished.connect(self._on_wj_install_done)
+        self.worker.signals.error.connect(self._on_wj_error)
+        self.worker.start()
+
+    def _wj_manual_cb(self, items) -> bool:
+        """Called on the worker thread; blocks until the user answers a GUI-thread dialog."""
+        ev = threading.Event()
+        box = {"ok": False}
+        self._wj_manual_bus.request.emit(items, ev, box)
+        ev.wait()
+        return bool(box["ok"])
+
+    def _on_wj_manual_request(self, items, ev, box) -> None:
+        dl = self.wj_dl_edit.text().strip()
+        lines = [f"{i.mod_name + ': ' if i.mod_name else ''}{i.file_name}\n    {i.url}" for i in items]
+        dlg = QMessageBox(self)
+        dlg.setIcon(QMessageBox.Icon.Information)
+        dlg.setWindowTitle("Manual downloads needed")
+        dlg.setText(f"{len(items)} file(s) must be downloaded in your browser.")
+        dlg.setInformativeText(
+            f"Save them into:\n{dl}\n\nThen choose Continue. (Nexus Premium accounts avoid most of these.)"
+        )
+        dlg.setDetailedText("\n".join(lines))
+        cont = dlg.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
+        dlg.addButton("Cancel install", QMessageBox.ButtonRole.RejectRole)
+        dlg.exec()
+        box["ok"] = dlg.clickedButton() is cont
+        ev.set()
+
+    def _on_wj_install_done(self, res) -> None:
+        self.install_banner.setVisible(False)
+        self.wj_install_btn.setEnabled(True)
+        msg = f"Modlist installed to:\n{res.install_dir}"
+        if res.steam_app_id:
+            msg += (
+                f"\n\nSteam shortcut created (AppID {res.steam_app_id}). Fully exit Steam, start it again, "
+                "then launch the modlist from Steam."
+            )
+        QMessageBox.information(self, "Kalium", msg)
+
+    def _on_wj_error(self, msg: str) -> None:
+        self.install_banner.setVisible(False)
+        self.wj_install_btn.setEnabled(True)
+        self._wj_refresh_engine_status()
+        if msg == "Cancelled":
+            self.wj_log.append("Cancelled.")
+            return
+        log_error(f"Wabbajack: {msg}")
+        QMessageBox.warning(self, "Kalium", msg)
+
+    def _jackify_busy(self) -> bool:
+        return self.worker is not None and self.worker.isRunning()
+
+    def _jackify_toggle_auto_check(self, on: bool) -> None:
+        self.config.jackify_update_check = bool(on)
+        self.config.save()
+
+    def _jackify_startup_check(self) -> None:
+        """Background, throttled (12h) check; also surfaces a cached 'update available'."""
+        try:
+            if not self.config.jackify_update_check:
+                return
+            if not jackify.appimage_path(self.config).is_file():
+                return
+            st = jackify.check_for_update(self.config)
+            self._jackify_bus.finished.emit((st, True))
+        except Exception as e:
+            log_warning(f"Jackify startup check: {e}")
+
+    def _refresh_jackify_ui(self, force_network: bool = False) -> None:
+        """Refresh the Wabbajack page. Version probing / network run off the GUI thread."""
+        if self._jackify_checking:
+            return
+        self._jackify_checking = True
+        self.jf_status.setText("Checking Jackify…" if not force_network else "Checking GitHub for updates…")
+        self.jf_check_btn.setEnabled(False)
+
+        def work() -> None:
+            try:
+                st = jackify.check_for_update(self.config, force=force_network)
+                self._jackify_bus.finished.emit((st, False))
+            except Exception as e:
+                self._jackify_bus.error.emit(str(e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_jackify_check_error(self, msg: str) -> None:
+        self._jackify_checking = False
+        self.jf_check_btn.setEnabled(True)
+        self.jf_status.setText(f"Jackify check failed: {msg}")
+        log_warning(f"Jackify check failed: {msg}")
+
+    def _on_jackify_status(self, payload) -> None:
+        st, announce = payload
+        self._jackify_checking = False
+        self._jackify_status = st
+        self._update_jackify_widgets(st)
+        if announce and st.alert and st.latest_version not in self._jackify_prompted:
+            self._jackify_prompted.add(st.latest_version or "")
+            self._prompt_jackify_update(st)
+
+    def _update_jackify_widgets(self, st: "jackify.JackifyStatus") -> None:
+        nav = self.nav_buttons.get(Page.WABBAJACK)
+        if nav is not None:
+            nav.setText("Wabbajack  ●" if st.alert else "Wabbajack")
+            nav.setToolTip(
+                f"Jackify {st.latest_version} available" if st.alert else ""
+            )
+        self.jf_check_btn.setEnabled(True)
+        self.jf_status.setText(jackify.describe_status(st))
+        if st.alert:
+            self.jf_alert.setText(
+                f"Jackify {st.latest_version} is available (installed {st.installed_version}). "
+                "Click “Update Jackify” to download and verify it."
+            )
+            self.jf_alert.setVisible(True)
+        else:
+            self.jf_alert.setVisible(False)
+        self.jf_path.setText(
+            f"AppImage: {st.path}" if st.installed else f"Will install to: {jackify.appimage_path(self.config)}"
+        )
+        self.jf_install_btn.setText(
+            "Update Jackify" if st.alert else ("Reinstall Jackify" if st.installed else "Install Jackify")
+        )
+        self.jf_install_btn.setObjectName("primary" if (st.alert or not st.installed) else "")
+        self.jf_install_btn.style().unpolish(self.jf_install_btn)
+        self.jf_install_btn.style().polish(self.jf_install_btn)
+        self.jf_launch_btn.setEnabled(st.installed)
+        self.jf_skip_btn.setEnabled(st.alert)
+        ai = jackify.appimage_path(self.config)
+        self.jf_rollback_btn.setEnabled(st.installed and ai.with_name(ai.name + ".bak").is_file())
+        self.jf_release_notes.setPlainText(
+            st.release.notes if (st.release and st.update_available) else ""
+        )
+        notes = jackify.environment_notes(self.config)
+        if not st.installed:
+            found = jackify.find_existing_appimages()
+            if found:
+                notes.append(f"Found an existing Jackify AppImage: {found[0]}: use “Use Existing AppImage…”.")
+        self.jf_notes.setText("\n".join(f"• {n}" for n in notes))
+
+    def _prompt_jackify_update(self, st: "jackify.JackifyStatus") -> None:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle("Jackify update available")
+        box.setText(f"Jackify {st.latest_version} is available (you have {st.installed_version}).")
+        box.setInformativeText(
+            "Kalium downloads and checksum-verifies the new AppImage and keeps the previous one "
+            "so you can roll back. Your modlists are not touched."
+        )
+        update_btn = box.addButton("Update Now", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        skip_btn = box.addButton("Skip This Version", QMessageBox.ButtonRole.DestructiveRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is update_btn:
+            self._goto(Page.WABBAJACK)
+            self._jackify_install_clicked()
+        elif clicked is skip_btn:
+            jackify.skip_version(self.config, st.latest_version or "")
+            self._refresh_jackify_ui()
+
+    def _jackify_install_clicked(self) -> None:
+        if self._jackify_busy():
+            QMessageBox.information(self, "Kalium", "Another installation is already running.")
+            return
+        self.install_banner.setVisible(True)
+        self.install_status.setText("Preparing Jackify install…")
+        self.install_progress.setValue(0)
+        self.jf_install_btn.setEnabled(False)
+        self.worker = InstallWorker(jackify.install_or_update_jackify, self.config)
+        self.worker.signals.status.connect(self.install_status.setText)
+        self.worker.signals.progress.connect(lambda p: self.install_progress.setValue(int(p * 100)))
+        self.worker.signals.finished.connect(self._on_jackify_install_done)
+        self.worker.signals.error.connect(self._on_jackify_install_error)
+        self.worker.start()
+
+    def _on_jackify_install_done(self, result) -> None:
+        self.install_banner.setVisible(False)
+        self.jf_install_btn.setEnabled(True)
+        if result.action == "up-to-date":
+            msg = f"Jackify {result.version} is already up to date."
+        else:
+            msg = f"Jackify {result.version} {result.action}.\n{result.path}"
+        QMessageBox.information(self, "Kalium", msg)
+        self._refresh_jackify_ui()
+
+    def _on_jackify_install_error(self, msg: str) -> None:
+        self.install_banner.setVisible(False)
+        self.jf_install_btn.setEnabled(True)
+        if msg == "Cancelled":
+            self.jf_status.setText("Jackify install cancelled.")
+            return
+        log_error(f"Jackify install: {msg}")
+        QMessageBox.warning(self, "Kalium", f"Jackify install failed:\n{msg}")
+
+    def _jackify_launch_clicked(self) -> None:
+        try:
+            pid = jackify.launch_jackify(self.config)
+            self.jf_status.setText(f"Started Jackify (pid {pid}).")
+        except jackify.JackifyError as e:
+            QMessageBox.warning(self, "Kalium", str(e))
+
+    def _jackify_skip_clicked(self) -> None:
+        st = self._jackify_status
+        if st and st.latest_version:
+            jackify.skip_version(self.config, st.latest_version)
+            self._refresh_jackify_ui()
+
+    def _jackify_rollback_clicked(self) -> None:
+        if QMessageBox.question(
+            self, "Kalium", "Restore the Jackify version from before the last update?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            r = jackify.rollback_update(self.config)
+            QMessageBox.information(self, "Kalium", f"Rolled back to Jackify {r.version}.")
+        except jackify.JackifyError as e:
+            QMessageBox.warning(self, "Kalium", str(e))
+        self._refresh_jackify_ui()
+
+    def _jackify_adopt_clicked(self) -> None:
+        found = jackify.find_existing_appimages()
+        start = str(found[0].parent) if found else str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Jackify AppImage", start, "AppImage (*.AppImage *.appimage);;All files (*)"
+        )
+        if not path:
+            return
+        self.jf_status.setText("Reading version from the AppImage…")
+
+        def work() -> None:
+            try:
+                ver = jackify.adopt_existing(self.config, Path(path))
+                self._jackify_job.status.emit(f"Using existing Jackify {ver}")
+                self._jackify_job.finished.emit(None)
+            except Exception as e:
+                self._jackify_job.error.emit(str(e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_jackify_note(self, msg: str) -> None:
+        self.jf_status.setText(msg)
+
+    def _on_jackify_job_done(self, _result) -> None:
+        self._refresh_jackify_ui()
+
+    def _on_jackify_job_error(self, msg: str) -> None:
+        self.jf_status.setText("")
+        QMessageBox.warning(self, "Kalium", msg)
+        self._refresh_jackify_ui()
+
     def _nxm_status_text(self) -> str:
         try:
             active = read_active()
         except Exception:
             active = None
         if not active:
-            return "NXM handler: OFF — no instance selected. Choose an MO2 install below and turn NXM on."
+            return "NXM handler: OFF: no instance selected. Choose an MO2 install below and turn NXM on."
         name = active.get("name") or "MO2"
         return (
             f"NXM handler is ACTIVE for “{name}”\n"

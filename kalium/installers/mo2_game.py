@@ -81,7 +81,7 @@ def _qt_bytearray_path(wine_path: str) -> str:
 
 
 def list_known_game_templates() -> list[ManagedGameChoice]:
-    """Games Kalium knows about (path optional — user may browse later)."""
+    """Games Kalium knows about (path optional: user may browse later)."""
     try:
         from kalium.game_finder.known_games import KNOWN_GAMES
 
@@ -153,7 +153,7 @@ def detect_managed_game_choices() -> list[ManagedGameChoice]:
     except Exception as e:
         log_warning(f"Game auto-detect failed: {e}")
 
-    # Known templates (blank by default — user must pick explicitly)
+    # Known templates (blank by default: user must pick explicitly)
     for t in list_known_game_templates():
         if t.mo2_game_name.lower() not in seen_names:
             choices.append(
@@ -191,7 +191,7 @@ def set_mo2_managed_game(
 
     if not ini.is_file():
         if not create_if_missing:
-            log_warning("ModOrganizer.ini not found — cannot set managed game yet.")
+            log_warning("ModOrganizer.ini not found: cannot set managed game yet.")
             return False
         content = (
             "[General]\n"
@@ -203,7 +203,7 @@ def set_mo2_managed_game(
             "style=dracula.qss\n"
         )
         ini.write_text(content, encoding="utf-8")
-        log_install(f"Created ModOrganizer.ini — gameName={mo2_name} gamePath={wine_path}")
+        log_install(f"Created ModOrganizer.ini: gameName={mo2_name} gamePath={wine_path}")
         return True
 
     text = ini.read_text(encoding="utf-8", errors="replace")

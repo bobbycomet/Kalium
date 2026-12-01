@@ -60,7 +60,7 @@ def find_all_steam_libraries() -> list[Path]:
 
     Non-Steam shortcut prefixes still live under the *primary* install's
     ``steamapps/compatdata/<appid>`` (Steam's own rule). Game installs and
-    their Proton prefixes, however, may live on any library — including
+    their Proton prefixes, however, may live on any library, including
     external drives. Callers that need the game files visible inside Proton
     should add these paths to ``STEAM_COMPAT_MOUNTS``.
     """
@@ -151,7 +151,7 @@ def parse_all_library_entries() -> list[dict]:
         if canon.name == "steamapps" and canon.parent.is_dir():
             canon = canon.parent
         if not (canon / "steamapps").is_dir() and canon != steam:
-            # Still record if path exists — may be offline drive
+            # Still record if path exists; may be offline drive
             if not canon.exists():
                 return
         seen.add(canon)

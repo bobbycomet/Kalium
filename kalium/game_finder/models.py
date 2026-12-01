@@ -1,4 +1,4 @@
-"""Game / Launcher data models (no package-level imports — breaks circular deps)."""
+"""Game / Launcher data models (no package-level imports: breaks circular deps)."""
 
 from __future__ import annotations
 

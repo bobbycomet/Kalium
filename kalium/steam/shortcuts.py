@@ -86,7 +86,7 @@ def generate_launch_options(dxvk_conf_path: Optional[Path] = None, is_electron: 
     if dxvk_conf_path:
         path = normalize_path_for_steam(str(dxvk_conf_path))
         parts.append(f'DXVK_CONFIG_FILE="{path}"')
-    # Always set — empty list is still valid; non-empty is critical for multi-drive
+    # Always set: empty list is still valid; non-empty is critical for multi-drive
     if mounts:
         parts.append(f"STEAM_COMPAT_MOUNTS={':'.join(mounts)}")
         log_info(f"STEAM_COMPAT_MOUNTS ({len(mounts)} paths): {':'.join(mounts)}")
@@ -196,7 +196,7 @@ class ShortcutsVdf:
             log_info(f"Loaded {len(parsed.shortcuts)} Steam shortcut(s) from {path}")
             return parsed
         except Exception as e:
-            log_warning(f"Failed to parse shortcuts.vdf ({path}): {e} — starting fresh list")
+            log_warning(f"Failed to parse shortcuts.vdf ({path}): {e}: starting fresh list")
             # Preserve a backup of the unreadable file
             try:
                 bak = path.with_suffix(".vdf.kalium-broken")
@@ -318,7 +318,7 @@ class ShortcutsVdf:
                     elif kl == "lastplaytime":
                         sc.last_play_time = val
                 else:
-                    # unknown type — stop this entry
+                    # unknown type: stop this entry
                     break
             if pos < n and data[pos] == 0x08:
                 pos += 1

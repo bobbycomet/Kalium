@@ -23,7 +23,7 @@ def set_compat_tool(app_id: int, proton_name: str) -> None:
     # Try simple update of existing name line for this app id
     marker = f'"{app_id_str}"'
     if '"CompatToolMapping"' in content and marker in content:
-        # Replace name field near this app id block — best-effort
+        # Replace name field near this app id block; best-effort
         lines = content.splitlines(keepends=True)
         in_block = False
         depth = 0

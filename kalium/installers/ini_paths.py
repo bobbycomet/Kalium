@@ -49,7 +49,7 @@ def set_vfs_max_memory(mo2_install_path: Path, max_memory: int = DEFAULT_VFS_MAX
     if not ini.is_file():
         from kalium.logging_utils import log_warning
         log_warning(
-            "ModOrganizer.ini not found — cannot set [vfs] max_memory until MO2 has been launched once."
+            "ModOrganizer.ini not found: cannot set [vfs] max_memory until MO2 has been launched once."
         )
         return False
     max_memory = int(max_memory)

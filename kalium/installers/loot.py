@@ -3,7 +3,7 @@
 Design:
   - Always write run_loot.bat with --game= embedded (one-shot / recovery launcher).
   - Register the *permanent* MO2 custom executable as LOOT.exe (Z: path) with
-    --game= in the arguments field — not the .bat.
+    --game= in the arguments field; not the .bat.
   - The old ``start "" /wait`` bat hung under Proton (LOOT never appeared);
     the bat now invokes LOOT.exe directly.
 
@@ -106,7 +106,7 @@ def _write_run_loot_bat(loot_dir: Path, game_name: str) -> Path:
         bat.chmod(bat.stat().st_mode | 0o755)
     except OSError:
         pass
-    log_install(f'Wrote {bat} (--game="{loot_game}") — optional one-shot / recovery launcher')
+    log_install(f'Wrote {bat} (--game="{loot_game}"): optional one-shot / recovery launcher')
     return bat
 
 
@@ -173,7 +173,7 @@ def install_loot(
                 pass
     if not gname:
         gname = "Skyrim Special Edition"
-        log_warning(f'No game name resolved — defaulting run_loot.bat to --game="{gname}"')
+        log_warning(f'No game name resolved; defaulting run_loot.bat to --game="{gname}"')
 
     _write_run_loot_bat(loot_dir, gname)
     status(f"LOOT installed → {exe} (game: {normalize_loot_game_name(gname)})")
@@ -214,7 +214,7 @@ def register_loot_in_mo2(
     ini = mo2_install_path / "ModOrganizer.ini"
     if not ini.is_file():
         log_warning(
-            "ModOrganizer.ini not found — MO2 hasn't been launched yet, "
+            "ModOrganizer.ini not found: MO2 hasn't been launched yet, "
             "so LOOT can't be registered until it has."
         )
         return False
@@ -225,7 +225,7 @@ def register_loot_in_mo2(
         game_name = _detect_mo2_game_name(text)
     if not game_name:
         game_name = "Skyrim Special Edition"
-        log_warning(f'No game name found — defaulting to "{game_name}".')
+        log_warning(f'No game name found; defaulting to "{game_name}".')
 
     loot_game = normalize_loot_game_name(game_name)
 
@@ -238,7 +238,7 @@ def register_loot_in_mo2(
             loot_dir = cand
     exe = loot_dir / "LOOT.exe"
     if not exe.is_file():
-        log_warning(f"LOOT.exe not found under {loot_dir} — cannot register")
+        log_warning(f"LOOT.exe not found under {loot_dir}; cannot register")
         return False
 
     # Keep recovery bat in sync
@@ -339,7 +339,7 @@ def _vcrun_after_loot(mo2_install_path: Path, ctx: Optional[TaskContext] = None)
                     break
         if not match or not match.prefix_path:
             log_warning(
-                "No managed prefix found for this MO2 path — skip vcrun2022. "
+                "No managed prefix found for this MO2 path; skip vcrun2022. "
                 "Use Settings → Ensure vcrun2022 after the instance is registered."
             )
             return

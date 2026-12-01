@@ -165,7 +165,7 @@ def handle_nxm_url(url: str) -> int:
 
     active = read_active()
     if not active:
-        log_info("No active NXM config — trying managed prefixes…")
+        log_info("No active NXM config; trying managed prefixes…")
         if activate_from_managed():
             active = read_active()
     if not active:
@@ -263,7 +263,7 @@ def _notify(text: str) -> None:
 
 
 HANDLER_SCRIPT = r'''#!/bin/bash
-# Kalium NXM scheme handler — dispatches to Python so logic stays in one place
+# Kalium NXM scheme handler; dispatches to Python so logic stays in one place
 set -euo pipefail
 URL="${1:-}"
 export PATH="${PATH:-/usr/bin}"
@@ -346,7 +346,7 @@ StartupNotify=false
             encoding="utf-8",
         )
 
-        # mimeapps.list — set as default, remove competing guesses if we own the handler
+        # mimeapps.list: set as default, remove competing guesses if we own the handler
         mime = Path.home() / ".config" / "mimeapps.list"
         mime.parent.mkdir(parents=True, exist_ok=True)
         content = mime.read_text(encoding="utf-8") if mime.exists() else ""
