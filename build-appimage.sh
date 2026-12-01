@@ -88,8 +88,14 @@ find "$APPDIR/usr/python" -name EXTERNALLY-MANAGED -delete
 echo "==> Installing Kalium + dependencies (binary wheels only)..."
 "$PYBIN" -m ensurepip >/dev/null 2>&1 || true
 "$PYBIN" -m pip install --upgrade pip >/dev/null
-"$PYBIN" -m pip install --only-binary=:all: -r "$SCRIPT_DIR/requirements.txt"
-"$PYBIN" -m pip install --no-deps "$SCRIPT_DIR"
+PY_SITE="$("$PYBIN" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+mkdir -p "$PY_SITE"
+PYTHONNOUSERSITE=1 "$PYBIN" -m pip install \
+  --no-user --ignore-installed --target "$PY_SITE" --only-binary=:all: \
+  -r "$SCRIPT_DIR/requirements.txt"
+PYTHONNOUSERSITE=1 "$PYBIN" -m pip install \
+  --no-user --ignore-installed --target "$PY_SITE" --no-deps "$SCRIPT_DIR"
+PYTHONNOUSERSITE=1 "$PYBIN" -c 'import PyQt6.QtCore, kalium, packaging, py7zr, requests, vdf'
 # pip builds inside the source tree; do not leave build/ or egg-info behind
 rm -rf "$SCRIPT_DIR/build" "$SCRIPT_DIR"/*.egg-info
 
@@ -299,6 +305,7 @@ if [ ! -f "$OUT_PATH" ]; then
 fi
 
 chmod +x "$OUT_PATH"
+APPIMAGE_EXTRACT_AND_RUN=1 "$OUT_PATH" --version
 echo ""
 echo "==> Done."
 echo "    AppImage: $OUT_PATH"
