@@ -95,12 +95,24 @@ def find_by_title(title: str) -> Optional[KnownGame]:
     ordered = sorted(KNOWN_GAMES, key=lambda x: len(x.name), reverse=True)
     tn = _norm(title)
     for game in ordered:
-        gl = game.name.lower()
         gn = _norm(game.name)
-        if gl in tl or gn in tn:
+        if gn == tn:
+            return game
+        aliases = {
+            "Skyrim": (
+                "the elder scrolls v skyrim",
+                "the elder scrolls 5 skyrim",
+            ),
+            "Skyrim Special Edition": (
+                "the elder scrolls v skyrim special edition",
+                "the elder scrolls 5 skyrim special edition",
+            ),
+            "Fallout New Vegas": ("fallout new vegas", "fallout vegas"),
+        }.get(game.name, ())
+        if any(_norm(alias) in tn for alias in aliases):
             return game
         if ":" in tl:
             after = tl.split(":", 1)[1].strip()
-            if after.startswith(gl):
+            if after.startswith(game.name.lower()):
                 return game
     return None

@@ -57,7 +57,7 @@ def detect_heroic_games() -> list[Game]:
                     if not install.exists():
                         continue
                     app_name = g.get("appName", "")
-                    known = find_by_gog_id(app_name)
+                    known = find_by_gog_id(app_name) or find_by_title(g.get("title") or app_name)
                     games.append(
                         Game(
                             name=g.get("title") or app_name,
